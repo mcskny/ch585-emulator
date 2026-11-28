@@ -746,7 +746,7 @@ fn test_dynamic_next_event_ns_clamps_sleep_wfi_and_active_batch() {
 }
 
 // ============================================================================
-// Test 4: Rev 2.1 klavye.elf Acceptance Test (Parity + Median Speed >= 1x)
+// Test 4: External Firmware Acceptance Test (Parity + Median Speed >= 1x)
 // ============================================================================
 
 const TUS_COUNT: usize = 12;
@@ -1193,21 +1193,24 @@ impl ExternalDevice for Rev21BoardModel {
 }
 
 #[test]
-fn test_phase5_klavye_rev21_acceptance_parity_and_speed() {
-    let Some(klavye_path) = std::env::var_os("CH585_KLAVYE_ELF").map(PathBuf::from) else {
+fn test_phase5_external_firmware_parity_and_speed() {
+    let Some(fw_path) = std::env::var_os("CH585_EXTERNAL_ELF")
+        .or_else(|| std::env::var_os("CH585_KLAVYE_ELF"))
+        .map(PathBuf::from)
+    else {
         eprintln!(
-            "Skipping klavye.elf acceptance test: set CH585_KLAVYE_ELF to run with external firmware"
+            "Skipping external firmware acceptance test: set CH585_EXTERNAL_ELF to run with external firmware"
         );
         return;
     };
-    if !klavye_path.exists() {
+    if !fw_path.exists() {
         eprintln!(
-            "Skipping klavye.elf acceptance test: optional ELF fixture not found at {}",
-            klavye_path.display()
+            "Skipping external firmware acceptance test: optional ELF fixture not found at {}",
+            fw_path.display()
         );
         return;
     }
-    let elf = std::fs::read(&klavye_path).expect("read klavye.elf");
+    let elf = std::fs::read(&fw_path).expect("read external firmware ELF");
 
     let stimuli = vec![
         (125_000_000, BoardStimulus::KeyTravel(0, 3.0)),
@@ -1255,18 +1258,18 @@ fn test_phase5_klavye_rev21_acceptance_parity_and_speed() {
         .filter(|p| p.is_in && p.ep == 1)
         .map(|p| p.data.clone())
         .collect();
-    assert!(!hid_step.is_empty(), "Expected HID reports from klavye.elf");
+    assert!(!hid_step.is_empty(), "Expected HID reports from external firmware ELF");
     assert_eq!(hid_fast, hid_step, "HID report mismatch between step and run_us_with");
 
     // Compare 74HC165 read words & loads
-    assert!(!dev_step.sr_loads.is_empty(), "Expected 74HC165 reads from klavye.elf");
+    assert!(!dev_step.sr_loads.is_empty(), "Expected 74HC165 reads from external firmware ELF");
     assert_eq!(dev_fast.sr_loads, dev_step.sr_loads, "74HC165 load sequence mismatch");
     assert_eq!(dev_fast.sr_reads, dev_step.sr_reads, "74HC165 shifted bits mismatch");
 
     // Compare WS2812 / RGB edges & decoded frames
     assert_eq!(dev_step.ws_pencere_disi, 0, "step WS2812 timing violation");
     assert_eq!(dev_fast.ws_pencere_disi, 0, "run_us_with WS2812 timing violation");
-    assert!(!dev_step.rgb_frames.is_empty(), "Expected RGB frames from klavye.elf");
+    assert!(!dev_step.rgb_frames.is_empty(), "Expected RGB frames from external firmware ELF");
     assert_eq!(dev_fast.rgb_frames, dev_step.rgb_frames, "RGB frames mismatch");
     assert_eq!(dev_fast.rgb_edges, dev_step.rgb_edges, "RGB edge timestamps mismatch");
 
@@ -1300,13 +1303,13 @@ fn test_phase5_klavye_rev21_acceptance_parity_and_speed() {
         let wall = t0.elapsed().as_secs_f64();
         let ratio = 0.200 / wall.max(1e-9);
         eprintln!(
-            "Phase5 klavye.elf + live Rev21Board run #{run_idx}: {ratio:.3}x ({wall:.4}s for 200ms)"
+            "Phase5 external firmware + reference board run #{run_idx}: {ratio:.3}x ({wall:.4}s for 200ms)"
         );
         speeds.push(ratio);
     }
     speeds.sort_by(|a, b| a.total_cmp(b));
     let median_speed = speeds[1];
-    eprintln!("Phase5 klavye.elf + live Rev21Board MEDIAN speed: {median_speed:.3}x");
+    eprintln!("Phase5 external firmware + reference board MEDIAN speed: {median_speed:.3}x");
     #[cfg(not(debug_assertions))]
     assert!(
         median_speed >= 1.0,

@@ -6,7 +6,7 @@
 A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` RV32IMAC + Zba/Zbb/Zbc/Zbs + WCH XW) microcontroller, designed to execute unmodified firmware ELFs faster than real time (`~3–4x+` real time at `62.4 MHz`, including live external board circuits), with a CLI runner, embeddable Rust core, multi-chip RF cluster, and WebAssembly browser UI.
 
 > [!NOTE]
-> **AI-Assisted Development & Hardware Disclaimer:** This emulator was developed with AI assistance and has **not** yet been verified against real physical CH585M silicon. Peripheral semantics, timing, and power estimates are derived from the WCH CH585 datasheet, SDK headers/drivers, and firmware test suites—treat simulation results as pre-silicon behavioral validation rather than a substitute for physical hardware testing (see [`ASSUMPTIONS.md`](ASSUMPTIONS.md)).
+> **Project Status & Hardware Disclaimer:** Pre-silicon CH585M emulation features are complete and verified via unit/integration test suites; active development is currently paused in low-maintenance mode pending physical CH585M silicon validation. This emulator was developed with AI assistance and has **not** yet been verified against physical silicon—peripheral semantics, timing, and power estimates are derived from the WCH CH585 datasheet, SDK headers/drivers, and firmware test suites (see [`ASSUMPTIONS.md`](ASSUMPTIONS.md) and [`CHANGELOG.md`](CHANGELOG.md)).
 
 ---
 
@@ -31,7 +31,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
     - `PinWatchMask` to filter watched MCU pins without unnecessary event allocation.
     - `InputReadMask` + `on_before_input_read` (`PA_PIN`, `PB_PIN`, and exact `Adc::step` pre-sample hooks).
     - Dynamic device deadlines (`next_event_ns` / `on_time_reached`) honored by both active block budgets and `Sleep` fast-forward.
-  - `ch585-boards` includes `MacropadV2Board` (`PB16` ratiometric analog rail, Li-ion divider, `74HC165`, quadrature encoder, `WS2812`/`SK6812` decoder, `BQ25300` charger).
+  - `crates/ch585-boards` provides `MacropadV2Board` (`--board macropad_v2`) as a **reference external-board plugin** showing how to attach custom PCB hardware (`PB16` ratiometric analog rail, Li-ion divider, `74HC165`, quadrature encoder, `WS2812`/`SK6812` decoder, `BQ25300` charger) purely through `ch585-core`'s `ExternalDevice` trait.
 - **Tooling & Diagnostics**
   - Timed CLI stimuli (`--at`, `--scenario`), VCD waveform export (`--vcd`), ELF symbol/ISR/stack profiler (`--profile`), JSON calibration override (`--calibration`), deterministic differential JSON reports (`--json`), and WebAssembly + browser UI (`web/`).
 
@@ -42,12 +42,13 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 | Path | Role |
 |---|---|
 | [`crates/ch585-core`](crates/ch585-core) | Chip-generic CH585M emulator core, tests, and Rust library (`ch585_core::prelude`) |
-| [`crates/ch585-boards`](crates/ch585-boards) | Decoupled external board profiles (`MacropadV2Board`) built on `ExternalDevice` |
+| [`crates/ch585-boards`](crates/ch585-boards) | Reference external-board plugin (`MacropadV2Board`) built on `ExternalDevice` |
 | [`crates/ch585-cli`](crates/ch585-cli) | CLI emulator runner, scenario injector, VCD/JSON/profiler output |
 | [`crates/ch585-wasm`](crates/ch585-wasm) | `cdylib` WebAssembly bindings (`ch585_wasm_abi_version() == 2`) |
 | [`web`](web) | Browser interactive dashboard (QFN48 pinout, logic analyzer, UART, USB, flash/power views) |
 | [`scripts/build_wasm.sh`](scripts/build_wasm.sh) | Builds `web/ch585_wasm.wasm` targeting `wasm32-unknown-unknown` |
 | [`ASSUMPTIONS.md`](ASSUMPTIONS.md) | Hardware modeling notes and design assumptions |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history and milestone notes |
 
 ---
 
@@ -129,7 +130,7 @@ cargo test --workspace --release
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-Optional proprietary WCH/board ELF fixtures are not redistributed in this repository; tests that reference them skip cleanly when absent. You can optionally set `CH585_KLAVYE_ELF=/path/to/klavye.elf` to run the external Rev 2.1 hardware parity & real-time speed acceptance test.
+Optional proprietary WCH/board ELF fixtures are not redistributed in this repository; tests that reference them skip cleanly when absent. You can optionally set `CH585_EXTERNAL_ELF=/path/to/firmware.elf` to run the external-firmware hardware parity & real-time speed acceptance test.
 
 ---
 

@@ -219,7 +219,7 @@ fn main() {
                     }
                 }
             }
-            "--scenario" | "--senaryo" => {
+            "--scenario" => {
                 i += 1;
                 let path = args.get(i).unwrap_or_else(|| process::exit(1));
                 let txt = fs::read_to_string(path).unwrap_or_else(|e| {
