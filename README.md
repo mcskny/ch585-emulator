@@ -6,7 +6,7 @@
 A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` RV32IMAC + Zba/Zbb/Zbc/Zbs + WCH XW) microcontroller, designed to execute unmodified firmware ELFs faster than real time (`~3–4x+` real time at `62.4 MHz`, including live external board circuits), with a CLI runner, embeddable Rust core, multi-chip RF cluster, and WebAssembly browser UI.
 
 > [!NOTE]
-> **Project Status & Hardware Disclaimer:** Pre-silicon CH585M emulation features are complete and verified via unit/integration test suites; active development is currently paused in low-maintenance mode pending physical CH585M silicon validation. This emulator was developed with AI assistance and has **not** yet been verified against physical silicon—peripheral semantics, timing, and power estimates are derived from the WCH CH585 datasheet, SDK headers/drivers, and firmware test suites (see [`ASSUMPTIONS.md`](ASSUMPTIONS.md) and [`CHANGELOG.md`](CHANGELOG.md)).
+> **AI-Assisted Development & Hardware Disclaimer:** This emulator was developed with AI assistance and has **not** yet been verified against real physical CH585M silicon. Peripheral semantics, timing, and power estimates are derived from the WCH CH585 datasheet, SDK headers/drivers, and firmware test suites—treat simulation results as pre-silicon behavioral validation rather than a substitute for physical hardware testing (see [`ASSUMPTIONS.md`](ASSUMPTIONS.md) and [`CHANGELOG.md`](CHANGELOG.md)).
 
 ---
 

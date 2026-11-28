@@ -5,7 +5,7 @@ All notable changes to `ch585-emulator` are documented in this file.
 ## [0.2.1] — 2026-11-29
 
 ### Changed
-- **Standalone Repository Polish**: Documented current project status (paused in low-maintenance mode pending physical CH585M silicon validation) and clarified `ch585-boards` as a reference `ExternalDevice` external-board plugin in `README.md`.
+- **Standalone Repository Polish**: Clarified `ch585-boards` as a reference `ExternalDevice` external-board plugin in `README.md`.
 - **CLI & Test Cleanup**: Removed the legacy `--senaryo` alias from `ch585-cli` (leaving `--scenario`) and renamed the optional external-firmware acceptance test to `test_phase5_external_firmware_parity_and_speed` with `CH585_EXTERNAL_ELF`.
 - Added `CHANGELOG.md`.
 
