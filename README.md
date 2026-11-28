@@ -64,11 +64,11 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 
 ## Quick Setup with an AI Assistant
 
-Using an AI coding assistant? Copy and paste the prompt below—it will clone the repository, install any missing prerequisites, build and verify the workspace, and get `ch585-emulator` ready to use:
+You don't even need to clone this repository first. Copy and paste the prompt below into your AI coding assistant from any workspace—if `ch585-emulator` is not already in your current directory, it will clone it from GitHub, install any missing prerequisites, build and verify everything, and get it ready to use:
 
 ```text
-Set up `ch585-emulator` in my workspace so it is ready to use:
-1. Check if we are already inside `ch585-emulator`; if not, clone `https://github.com/mcskny/ch585-emulator.git` and `cd ch585-emulator`.
+Set up `ch585-emulator` in my current workspace so it is ready to use:
+1. Check if `ch585-emulator` is already installed in the current location (either we are already inside it or `./ch585-emulator` exists). If it is not here, clone and install it from `https://github.com/mcskny/ch585-emulator.git` (`git clone https://github.com/mcskny/ch585-emulator.git && cd ch585-emulator`).
 2. Check if Rust (`rustc`/`cargo`) and the `wasm32-unknown-unknown` target are installed; if missing, install them via `rustup` and run `rustup target add wasm32-unknown-unknown`.
 3. Verify the installation by running:
    - `cargo build --release --bin ch585-cli`
