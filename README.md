@@ -10,6 +10,15 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 
 ---
 
+## Feature Coverage
+
+<p align="center">
+  <img src="docs/coverage-grid.png" alt="CH585M Emulator Architecture & Feature Coverage" width="900" />
+</p>
+<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals are complete and running; the <code>~80%</code> checklist index also includes bridged radio internals, optional/future additions, and out-of-scope blocks (such as I2C, USB FS, and TouchKey).</sub></p>
+
+---
+
 ## Features
 
 - **QingKe V3C CPU & Memory**
@@ -47,6 +56,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 | [`crates/ch585-wasm`](crates/ch585-wasm) | `cdylib` WebAssembly bindings (`ch585_wasm_abi_version() == 2`) |
 | [`web`](web) | Browser interactive dashboard (QFN48 pinout, logic analyzer, UART, USB, flash/power views) |
 | [`scripts/build_wasm.sh`](scripts/build_wasm.sh) | Builds `web/ch585_wasm.wasm` targeting `wasm32-unknown-unknown` |
+| [`scripts/generate_coverage_grid.py`](scripts/generate_coverage_grid.py) | Regenerates [`docs/coverage-grid.png`](docs/coverage-grid.png) |
 | [`ASSUMPTIONS.md`](ASSUMPTIONS.md) | Hardware modeling notes and design assumptions |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and milestone notes |
 
