@@ -62,6 +62,23 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 
 ---
 
+## Quick Setup with an AI Assistant
+
+Using an AI coding assistant? Copy and paste the prompt below—it will clone the repository, install any missing prerequisites, build and verify the workspace, and get `ch585-emulator` ready to use:
+
+```text
+Set up `ch585-emulator` in my workspace so it is ready to use:
+1. Check if we are already inside `ch585-emulator`; if not, clone `https://github.com/mcskny/ch585-emulator.git` and `cd ch585-emulator`.
+2. Check if Rust (`rustc`/`cargo`) and the `wasm32-unknown-unknown` target are installed; if missing, install them via `rustup` and run `rustup target add wasm32-unknown-unknown`.
+3. Verify the installation by running:
+   - `cargo build --release --bin ch585-cli`
+   - `cargo test --workspace --release`
+4. Optionally run `./scripts/build_wasm.sh` if I want to use the browser WebAssembly UI (`web/`).
+5. Once all checks pass, confirm everything is ready and ask me for the path to my CH585 `.elf` firmware (or whether I want to embed `ch585-core` as a Rust crate or open the browser workbench).
+```
+
+---
+
 ## Quick Start
 
 ### 1. CLI Runner
