@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::peripherals::gpio::{ExtPinDrive, ExtPull};
+use crate::peripherals::i2c::I2cMasterAction;
 use crate::rf::{RfMedium, RfMediumConfig};
 use crate::soc::Ch585Machine;
 
@@ -37,6 +38,13 @@ pub struct UartWire {
     pub tx_cursor: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct I2cBus {
+    pub chips: Vec<usize>,
+    pub active_master: Option<usize>,
+    pub active_slaves: Vec<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OwnDrive {
     StrongHigh,
@@ -46,13 +54,14 @@ enum OwnDrive {
     HighZ,
 }
 
-/// Synchronized multi-chip cluster sharing a nanosecond clock, GPIO/UART wires, and a 2.4 GHz RF ether.
+/// Synchronized multi-chip cluster sharing a nanosecond clock, GPIO/UART/I2C buses, and a 2.4 GHz RF ether.
 pub struct MultiChipCluster {
     pub chips: Vec<Ch585Machine>,
     pub names: Vec<String>,
     pub rf_medium: RfMedium,
     pub gpio_wires: Vec<GpioWire>,
     pub uart_wires: Vec<UartWire>,
+    pub i2c_buses: Vec<I2cBus>,
     pub sim_time_ns: u64,
     pub quantum_us: u64,
 }
@@ -75,6 +84,7 @@ impl MultiChipCluster {
             rf_medium: RfMedium::new(rf_cfg),
             gpio_wires: Vec::new(),
             uart_wires: Vec::new(),
+            i2c_buses: Vec::new(),
             sim_time_ns: 0,
             quantum_us: 50,
         }
@@ -138,6 +148,27 @@ impl MultiChipCluster {
     ) {
         self.connect_uart(chip_a, uart_a, chip_b, uart_b);
         self.connect_uart(chip_b, uart_b, chip_a, uart_a);
+    }
+
+    pub fn connect_i2c(&mut self, chip_a: usize, chip_b: usize) {
+        self.connect_i2c_bus(&[chip_a, chip_b]);
+    }
+
+    pub fn connect_i2c_bus(&mut self, chips: &[usize]) {
+        let mut unique = Vec::with_capacity(chips.len());
+        for &c in chips {
+            if c < self.chips.len() && !unique.contains(&c) {
+                self.chips[c].bus.i2c.bus_connected = true;
+                unique.push(c);
+            }
+        }
+        if unique.len() >= 2 {
+            self.i2c_buses.push(I2cBus {
+                chips: unique,
+                active_master: None,
+                active_slaves: Vec::new(),
+            });
+        }
     }
 
     fn read_chip_own_drive(mach: &Ch585Machine, pin: GpioPinRef) -> OwnDrive {
@@ -296,6 +327,115 @@ impl MultiChipCluster {
         }
     }
 
+    /// Propagate I2C master/slave transactions across shared chip-to-chip `I2cBus` segments.
+    pub fn sync_i2c_buses(&mut self) {
+        if self.i2c_buses.is_empty() {
+            return;
+        }
+        for bus in &mut self.i2c_buses {
+            if bus.active_master.is_none() {
+                bus.active_master = bus.chips.iter().copied().find(|&c| {
+                    c < self.chips.len()
+                        && self.chips[c].bus.powered
+                        && self.chips[c].bus.i2c.pending_master_action.is_some()
+                });
+            }
+            let Some(m) = bus.active_master else {
+                continue;
+            };
+            if m >= self.chips.len() || !self.chips[m].bus.powered {
+                bus.active_slaves.clear();
+                bus.active_master = None;
+                continue;
+            }
+            let Some(action) = self.chips[m].bus.i2c.pending_master_action else {
+                continue;
+            };
+            match action {
+                I2cMasterAction::Address {
+                    addr,
+                    is_10bit,
+                    read,
+                } => {
+                    for s in bus.active_slaves.drain(..) {
+                        if s < self.chips.len() && self.chips[s].bus.powered {
+                            self.chips[s].bus.i2c.slave_on_stop();
+                        }
+                    }
+                    for &c in &bus.chips {
+                        if c != m && c < self.chips.len() && self.chips[c].bus.powered {
+                            if self.chips[c].bus.i2c.slave_try_address(addr, is_10bit, read) {
+                                bus.active_slaves.push(c);
+                            }
+                        }
+                    }
+                    let acked = !bus.active_slaves.is_empty();
+                    self.chips[m].bus.i2c.complete_master_address(acked, read);
+                    if !acked {
+                        bus.active_master = None;
+                    }
+                }
+                I2cMasterAction::WriteByte(byte) => {
+                    if bus.active_slaves.is_empty() {
+                        self.chips[m].bus.i2c.complete_master_write(false);
+                        bus.active_master = None;
+                    } else if bus.active_slaves.len() == 1 {
+                        let s = bus.active_slaves[0];
+                        match self.chips[s].bus.i2c.slave_try_write(byte) {
+                            Ok(ack) => self.chips[m].bus.i2c.complete_master_write(ack),
+                            Err(()) => {} // Slave clock-stretching until RXNE/ADDR cleared
+                        }
+                    } else {
+                        let mut any_stretched = false;
+                        for &s in &bus.active_slaves {
+                            let i2c = &self.chips[s].bus.i2c;
+                            if (i2c.ctrl1 & crate::peripherals::i2c::RB_I2C_NOSTRETCH) == 0
+                                && ((i2c.star1 & crate::peripherals::i2c::RB_I2C_RXNE) != 0
+                                    || (i2c.star1 & crate::peripherals::i2c::RB_I2C_ADDR) != 0)
+                            {
+                                any_stretched = true;
+                                break;
+                            }
+                        }
+                        if !any_stretched {
+                            let mut any_ack = false;
+                            for &s in &bus.active_slaves {
+                                if let Ok(true) = self.chips[s].bus.i2c.slave_try_write(byte) {
+                                    any_ack = true;
+                                }
+                            }
+                            self.chips[m].bus.i2c.complete_master_write(any_ack);
+                        }
+                    }
+                }
+                I2cMasterAction::ReadByte { ack } => {
+                    if let Some(&s) = bus.active_slaves.first() {
+                        match self.chips[s].bus.i2c.slave_try_read() {
+                            Ok(byte) => {
+                                if !ack {
+                                    self.chips[s].bus.i2c.slave_on_nack();
+                                }
+                                self.chips[m].bus.i2c.complete_master_read(byte);
+                            }
+                            Err(()) => {} // Slave clock-stretching until DATAR TX loaded
+                        }
+                    } else {
+                        self.chips[m].bus.i2c.complete_master_read(0xFF);
+                    }
+                }
+                I2cMasterAction::Stop => {
+                    for s in bus.active_slaves.drain(..) {
+                        if s < self.chips.len() && self.chips[s].bus.powered {
+                            self.chips[s].bus.i2c.slave_on_stop();
+                        }
+                    }
+                    self.chips[m].bus.i2c.clear_pending_master_action();
+                    bus.active_master = None;
+                }
+            }
+        }
+    }
+
     /// Advance all chips synchronously for `total_us` microseconds on a shared quantum timeline.
     pub fn run_us(&mut self, total_us: u64) {
         if total_us == 0 || self.chips.is_empty() {
@@ -315,6 +455,7 @@ impl MultiChipCluster {
             self.sim_time_ns = next_ns;
             self.sync_gpio_wires();
             self.sync_uart_wires();
+            self.sync_i2c_buses();
             self.rf_medium.step(self.sim_time_ns, &mut self.chips);
             for chip in &mut self.chips {
                 if chip.dispatch_pending_ble_callback() {

@@ -29,7 +29,7 @@ pub mod prelude {
     pub use crate::calibration::{
         AdcCalibrationModel, AdcChannelGainCal, AdcSettlingModel, CalibrationConfig, TimingModel,
     };
-    pub use crate::cluster::{GpioPinRef, GpioWire, MultiChipCluster, UartWire};
+    pub use crate::cluster::{GpioPinRef, GpioWire, I2cBus, MultiChipCluster, UartWire};
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
     pub use crate::elf::{ElfError, ElfImage, ElfSymbol};
     pub use crate::ext::{
@@ -39,6 +39,7 @@ pub mod prelude {
     pub use crate::json::{parse_json, JsonValue};
     pub use crate::peripherals::adc::AdcWaveform;
     pub use crate::peripherals::gpio::{ExtPinDrive, ExtPull, PinElectricState};
+    pub use crate::peripherals::i2c::{I2c, I2cMemorySlave, I2cSlave};
     pub use crate::peripherals::sys::{CurrentTable, IdleSkipStats, PowerMode, PowerReport};
     pub use crate::profiler::{Profiler, ProfilerReport};
     pub use crate::report::{MachineReport, PerfStats};
