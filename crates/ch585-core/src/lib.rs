@@ -41,6 +41,8 @@ pub mod prelude {
     pub use crate::peripherals::gpio::{ExtPinDrive, ExtPull, PinElectricState};
     pub use crate::peripherals::i2c::{I2c, I2cMemorySlave, I2cSlave};
     pub use crate::peripherals::sys::{CurrentTable, IdleSkipStats, PowerMode, PowerReport};
+    pub use crate::peripherals::usbfs::UsbFs;
+    pub use crate::peripherals::usbhs::{UsbHs, UsbPacketLog};
     pub use crate::profiler::{Profiler, ProfilerReport};
     pub use crate::report::{MachineReport, PerfStats};
     pub use crate::rf::{

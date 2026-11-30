@@ -23,6 +23,7 @@ use crate::peripherals::sys::{
 };
 use crate::peripherals::tmr::Timer;
 use crate::peripherals::uart::Uart;
+use crate::peripherals::usbfs::UsbFs;
 use crate::peripherals::usbhs::UsbHs;
 use crate::peripherals::{PinKind, QFN48_PINS};
 use crate::pfic::{Pfic, SysTick};
@@ -57,6 +58,7 @@ pub struct SysBus {
     pub spis: [Spi; 2],
     pub i2c: I2c,
     pub pwm: PwmX,
+    pub usbfs: UsbFs,
     pub usbhs: UsbHs,
     pub ble: BleBridge,
 
@@ -140,6 +142,7 @@ impl SysBus {
             ],
             i2c: I2c::new(),
             pwm: PwmX::new(),
+            usbfs: UsbFs::new(),
             usbhs: UsbHs::new(),
             ble: BleBridge::new(),
             vdd_mv: 3300,
@@ -572,6 +575,15 @@ impl SysBus {
             }
         }
 
+        if (slp1 & 0x10) == 0 && (!deep_pwr_down || (self.sys.slp_wake_ctrl & 0x01) != 0) {
+            self.usbfs.step(cycles, &mut self.pfic, &mut self.sram);
+        } else {
+            self.usbfs.dma_active_step = false;
+            if deep_pwr_down {
+                self.pfic.sync_level_irq(irq::USB, false);
+            }
+        }
+
         if (slp1 & 0x20) == 0 && (!deep_pwr_down || (self.sys.slp_wake_ctrl & 0x02) != 0) {
             self.usbhs.step(cycles, &mut self.pfic, &mut self.sram);
         } else {
@@ -595,7 +607,7 @@ impl SysBus {
                 dma_mask |= 1 << (5 + s);
             }
         }
-        if self.usbhs.dma_active_step {
+        if self.usbhs.dma_active_step || self.usbfs.dma_active_step {
             dma_mask |= 1 << 7;
         }
         self.last_dma_mask = dma_mask;
@@ -683,6 +695,7 @@ impl SysBus {
             0x4000_4400..=0x4000_441F => self.spis[1].read_u8(addr - 0x4000_4400),
             0x4000_4800..=0x4000_4823 => self.i2c.read_u8(addr - 0x4000_4800),
             0x4000_5000..=0x4000_5017 => self.pwm.read_u8(addr - 0x4000_5000),
+            0x4000_8000..=0x4000_8073 => self.usbfs.read_u8(addr - 0x4000_8000),
             0x4000_9000..=0x4000_9203 => self.usbhs.read_u8(addr - 0x4000_9000),
             0x4000_C000..=0x4000_DFFF => self.ble.read_u8(addr - 0x4000_C000),
             _ => {
@@ -765,6 +778,10 @@ impl SysBus {
                 self.pwm.write_u8(addr - 0x4000_5000, val);
                 self.mmio_sync_requested = true;
             }
+            0x4000_8000..=0x4000_8073 => {
+                self.usbfs.write_u8(addr - 0x4000_8000, val);
+                self.mmio_sync_requested = true;
+            }
             0x4000_9000..=0x4000_9203 => {
                 self.usbhs.write_u8(addr - 0x4000_9000, val);
                 self.mmio_sync_requested = true;
@@ -803,6 +820,7 @@ impl SysBus {
             0x4000_4400..=0x4000_441F => self.spis[1].read_u32(addr - 0x4000_4400),
             0x4000_4800..=0x4000_4823 => self.i2c.read_u32(addr - 0x4000_4800),
             0x4000_5000..=0x4000_5017 => self.pwm.read_u32(addr - 0x4000_5000),
+            0x4000_8000..=0x4000_8073 => self.usbfs.read_u32(addr - 0x4000_8000),
             0x4000_9000..=0x4000_9203 => self.usbhs.read_u32(addr - 0x4000_9000),
             _ => {
                 let b0 = self.mmio_read_u8(addr) as u32;
@@ -880,6 +898,10 @@ impl SysBus {
             }
             0x4000_5000..=0x4000_5017 => {
                 self.pwm.write_u32(addr - 0x4000_5000, val);
+                self.mmio_sync_requested = true;
+            }
+            0x4000_8000..=0x4000_8073 => {
+                self.usbfs.write_u32(addr - 0x4000_8000, val);
                 self.mmio_sync_requested = true;
             }
             0x4000_9000..=0x4000_9203 => {
@@ -1214,6 +1236,7 @@ impl Ch585Machine {
         self.bus.spis = [Spi::new(0, Some(irq::SPI0)), Spi::new(1, None)];
         self.bus.i2c.reset();
         self.bus.pwm = PwmX::new();
+        self.bus.usbfs.reset();
         self.bus.usbhs = UsbHs::new();
         self.bus.usbhs.host_attached = host_attached;
         self.bus.powered = true;
@@ -1841,6 +1864,12 @@ impl Ch585Machine {
                 }
             }
         }
+        if (slp1 & 0x10) == 0 {
+            let usbfs_irq_ok = self.bus.pfic.can_deliver_irq(irq::USB, mie, nesting);
+            if let Some(usbfs_c) = self.bus.usbfs.next_event_cycles(usbfs_irq_ok) {
+                budget = budget.min(usbfs_c.max(1));
+            }
+        }
         if (slp1 & 0x20) == 0 {
             let usb_irq_ok = self.bus.pfic.can_deliver_irq(irq::USB2_DEVICE, mie, nesting);
             if let Some(usb_c) = self.bus.usbhs.next_event_cycles(usb_irq_ok) {
@@ -2119,10 +2148,19 @@ impl Ch585Machine {
 
         // Idle / Halt (!deep): fast-forward across WFI windows even while USB HS is active,
         // stopping cleanly before the earliest observable peripheral/timer/IRQ/external event.
-        let usb_c = if (slp1 & 0x20) == 0 {
+        let usbhs_c = if (slp1 & 0x20) == 0 {
             self.bus.usbhs.next_event_cycles(true)
         } else {
             None
+        };
+        let usbfs_c = if (slp1 & 0x10) == 0 {
+            self.bus.usbfs.next_event_cycles(true)
+        } else {
+            None
+        };
+        let usb_c = match (usbhs_c, usbfs_c) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
         let adc_c = if (self.bus.sys.safe_clk_ctrl & 0x02) == 0 {
             self.bus.adc.next_event_cycles()
@@ -2301,6 +2339,9 @@ impl Ch585Machine {
         }
         if (self.bus.sys.safe_clk_ctrl & 0x02) == 0 {
             self.bus.adc.advance_idle_cycles(cyc);
+        }
+        if (slp1 & 0x10) == 0 {
+            self.bus.usbfs.advance_idle_cycles(cyc, &mut self.bus.pfic);
         }
         if (slp1 & 0x20) == 0 {
             self.bus.usbhs.advance_idle_cycles(cyc, &mut self.bus.pfic);

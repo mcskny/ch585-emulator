@@ -7,6 +7,7 @@ pub mod spi;
 pub mod sys;
 pub mod tmr;
 pub mod uart;
+pub mod usbfs;
 pub mod usbhs;
 
 pub mod irq {

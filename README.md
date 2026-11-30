@@ -15,7 +15,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 <p align="center">
   <img src="docs/coverage-grid.png" alt="CH585M Emulator Architecture & Feature Coverage" width="900" />
 </p>
-<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (73/100 verified) are complete and running; the <code>~81%</code> checklist index also includes 16 bridged pre-silicon items and 11 out-of-scope blocks (such as USB FS and TouchKey).</sub></p>
+<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (74/100 verified) are complete and running; the <code>~82%</code> checklist index also includes 16 bridged pre-silicon items and 10 out-of-scope blocks (such as real capacitive TouchKey and raw RF PHY registers).</sub></p>
 
 ---
 
@@ -32,7 +32,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
   - **`TMR0..3` & `PWMX` (`PWM4..11`)**: timers, capture/compare, PWM + DMA FIFO with chronological short-pulse edge preservation.
   - **14-Channel 12-bit ADC**: single, continuous, multi-channel scan & DMA, PGA gain stages, internal VBAT & temp sensor, deterministic noise, piecewise calibration curves, and RC hold-capacitor settling (`tau`).
   - **`UART0..3`, `SPI0..1` (with DMA), `I2C` (Master/Slave, 7/10-bit, PEC & cluster bridge), and `RTC`**.
-  - **USB 2.0 HS (`USB2`)**: virtual USB HS host supporting automatic Bus Reset, full descriptor enumeration (Device/Config/String/HID), EP1–EP7 IN/OUT DMA transfers, hot-plug/VBUS re-enumeration, suspend & remote wakeup, and NKRO/vendor decoding.
+  - **USB 2.0 HS (`USB2`) & Full-Speed (`USB1`)**: virtual USB hosts supporting automatic Bus Reset, full descriptor enumeration (Device/Config/String/HID), EP0–EP7 IN/OUT DMA transfers, hot-plug/VBUS re-enumeration, suspend/resume, NKRO/vendor decoding, and `USB1` host SOF timing.
 - **High-Level BLE & 2.4 GHz RF Bridges**
   - Symbol/callback trampoline bridges `wchrf.h` (`RF_Tx`, `RF_Rx`, Fast/Bound descriptor rings) and `libCH58xBLE.a` (GAP/GATT/TMOS/LowPower/SNV bonding in DataFlash) for end-to-end host interactions (`ble_scan`, `ble_connect`, `ble_pair_and_bond`, GATT read/write/notifications, reconnect) and `MultiChipCluster` simulation over `GpioWire`, `UartWire`, `I2cBus`, and `RfMedium`.
 - **Live External Board Models at Real-Time Speed**
@@ -163,7 +163,7 @@ Optional proprietary WCH/board ELF fixtures are not redistributed in this reposi
 
 ## Scope & Limitations
 
-- **`USB FS` (`USB1`) and real capacitive `TouchKey`** are outside scope (`TouchKey` provides a minimal stub returning a fixed baseline count).
+- **Real capacitive `TouchKey`** is outside scope (`TouchKey` provides a minimal stub returning a fixed baseline count).
 - **BLE & 2.4 GHz RF baseband hardware registers** (`0x4000_C000..0x4000_DFFF`) are undocumented/proprietary and are bridged at ELF `.symtab` / callback ABI boundaries rather than bit-level RF PHY registers.
 - **Default cycle timing is ideal (1 cycle/instruction)** unless configured with a `TimingModel` calibration JSON, and average power numbers are based on typical datasheet currents rather than PCB-specific measurements.
 

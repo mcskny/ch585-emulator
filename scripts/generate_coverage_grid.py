@@ -6,9 +6,9 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "coverage-grid.png"
 
-# 100 chip-generic capabilities: 73 verified, 16 bridged / pre-silicon, 11 out of scope / missing.
+# 100 chip-generic capabilities: 74 verified, 16 bridged / pre-silicon, 10 out of scope / missing.
 ITEMS = [
-    # --- Verified (73) ---
+    # --- Verified (74) ---
     ("RV32IMAC base & M/A/C ISA", "verified"),
     ("Zba/Zbb/Zbc/Zbs bitmanip ext.", "verified"),
     ("WCH XW compressed & mcpy insn", "verified"),
@@ -57,6 +57,7 @@ ITEMS = [
     ("USB hot-plug VBUS detach/re-enum", "verified"),
     ("USB suspend & remote wakeup", "verified"),
     ("HID NKRO & EP4 vendor decoder", "verified"),
+    ("USB FS controller (USB1 PB10/11)", "verified"),
     ("ExternalDevice trait & attach_device", "verified"),
     ("Zero-alloc run_us_with / step_with", "verified"),
     ("PinWatchMask & InputReadMask hooks", "verified"),
@@ -80,7 +81,7 @@ ITEMS = [
     ("Deterministic diff JSON (--json)", "verified"),
     ("ch585-wasm ABI v2 cdylib target", "verified"),
     ("QFN48 & logic analyzer web UI", "verified"),
-    ("60 workspace tests (0 failed)", "verified"),
+    ("64 workspace tests (0 failed)", "verified"),
     ("Zero-warning rustdoc & CI workflow", "verified"),
     # --- Bridged / Pre-silicon (16) ---
     ("WCH CH585M silicon parity", "partial"),
@@ -99,8 +100,7 @@ ITEMS = [
     ("WCH proprietary opcode coverage", "partial"),
     ("Multi-host BLE concurrency", "partial"),
     ("DMA bus-contention stall model", "partial"),
-    # --- Out of scope / Missing (11) ---
-    ("USB FS controller (USB1 PB10/11)", "missing"),
+    # --- Out of scope / Missing (10) ---
     ("TouchKey real capacitive sensing", "missing"),
     ("Raw RF reg 0x4000C000 emulation", "missing"),
     ("SWD/WCH-Link debug probe protocol", "missing"),
@@ -191,7 +191,7 @@ def main() -> None:
         text(x + 34, legend_y, f"{label}  {val}", 22, white, True)
 
     text(75, note1_y, f"Core CPU, memory & primary peripherals are complete and running; ~{score}% also counts optional/future extras.", 20, mute)
-    text(75, note2_y, "Yellow/gray items cover bridged radio internals, silicon parity, or out-of-scope blocks (60/60 tests pass).", 20, mute)
+    text(75, note2_y, "Yellow/gray items cover bridged radio internals, silicon parity, or out-of-scope blocks (64/64 tests pass).", 20, mute)
     text(75, index_hdr_y, "SQUARE INDEX", 28, white, True)
     text(75, index_sub_y, "Squares are ordered left to right, top to bottom.", 19, mute)
 
