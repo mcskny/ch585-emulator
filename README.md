@@ -15,7 +15,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 <p align="center">
   <img src="docs/coverage-grid.png" alt="CH585M Emulator Architecture & Feature Coverage" width="900" />
 </p>
-<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (75/100 verified) are complete and running; the <code>~83%</code> checklist index also includes 16 bridged pre-silicon items and 9 out-of-scope blocks (such as real capacitive TouchKey and raw RF PHY registers).</sub></p>
+<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (76/100 verified) are complete and running; the <code>~84%</code> checklist index also includes 16 bridged pre-silicon items and 8 out-of-scope blocks (such as raw RF PHY registers and hardware AES).</sub></p>
 
 ---
 
@@ -30,7 +30,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
   - **Clocks, Reset & Power**: PLL/HSI/HSE/LSE/LSI (including `--lse-fail`), `WDOG`/`IWDG`, `VDD` BOR + hysteresis, `BAT_DET`, `Active`/`Idle`/`Halt`/`Sleep`/`Shutdown` power modes, GPIO/RTC wakeup, `O(1)` idle/sleep time-skipping, and per-peripheral `PowerReport`.
   - **GPIO (`PA0..15`, `PB0..23`)**: bitwise effective level calculation, internal/external pull-up/pull-down, contention logging, edge/level interrupts, and resistive Millman pin-voltage estimation.
   - **`TMR0..3` & `PWMX` (`PWM4..11`)**: timers, capture/compare, PWM + DMA FIFO with chronological short-pulse edge preservation.
-  - **14-Channel 12-bit ADC**: single, continuous, multi-channel scan & DMA, PGA gain stages, internal VBAT & temp sensor, deterministic noise, piecewise calibration curves, and RC hold-capacitor settling (`tau`).
+  - **14-Channel 12-bit ADC & TouchKey**: single, continuous, multi-channel scan & DMA, PGA gain stages, internal VBAT & temp sensor, deterministic noise, piecewise calibration curves, RC hold-capacitor settling (`tau`), and physical capacitive `TouchKey` sensing (`touch_base_pf`, `touch_delta_pf`, active shielding, and TKEY DMA).
   - **`UART0..3`, `SPI0..1` (with DMA), `I2C` (Master/Slave, 7/10-bit, PEC & cluster bridge), `LED` (FIFO/DMA dot-matrix), `LCD` (1/2–1/4 duty segment driver), and `RTC`**.
   - **USB 2.0 HS (`USB2`) & Full-Speed (`USB1`)**: virtual USB hosts supporting automatic Bus Reset, full descriptor enumeration (Device/Config/String/HID), EP0–EP7 IN/OUT DMA transfers, hot-plug/VBUS re-enumeration, suspend/resume, NKRO/vendor decoding, and `USB1` host SOF timing.
 - **High-Level BLE & 2.4 GHz RF Bridges**
@@ -163,7 +163,7 @@ Optional proprietary WCH/board ELF fixtures are not redistributed in this reposi
 
 ## Scope & Limitations
 
-- **Real capacitive `TouchKey`** is outside scope (`TouchKey` provides a minimal stub returning a fixed baseline count).
+- **Physical SPICE / parasitic analog waveforms and DCDC efficiency curves** are simplified into resistive Millman / charge-transfer models and typical datasheet constants (`ADC`/`TouchKey` RC & capacitance models, `CurrentTable`).
 - **BLE & 2.4 GHz RF baseband hardware registers** (`0x4000_C000..0x4000_DFFF`) are undocumented/proprietary and are bridged at ELF `.symtab` / callback ABI boundaries rather than bit-level RF PHY registers.
 - **Default cycle timing is ideal (1 cycle/instruction)** unless configured with a `TimingModel` calibration JSON, and average power numbers are based on typical datasheet currents rather than PCB-specific measurements.
 

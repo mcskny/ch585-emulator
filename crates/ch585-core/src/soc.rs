@@ -1173,6 +1173,9 @@ impl Ch585Machine {
         let current_table = self.bus.current_table;
         let adc_cal = self.bus.adc.calibration.clone();
         let adc_src_ohm = self.bus.adc.pin_source_ohm;
+        let adc_touch_base = self.bus.adc.touch_base_pf;
+        let adc_touch_delta = self.bus.adc.touch_delta_pf;
+        let adc_nfc_mv = self.bus.adc.nfc_energy_mv;
         let trace_enabled = self.bus.trace.enabled;
         let trace_max = self.bus.trace.max_samples;
         let logic_max = self.bus.logic.max_samples;
@@ -1183,6 +1186,9 @@ impl Ch585Machine {
         self.bus.current_table = current_table;
         self.bus.adc.calibration = adc_cal;
         self.bus.adc.pin_source_ohm = adc_src_ohm;
+        self.bus.adc.touch_base_pf = adc_touch_base;
+        self.bus.adc.touch_delta_pf = adc_touch_delta;
+        self.bus.adc.nfc_energy_mv = adc_nfc_mv;
         self.bus.trace.enabled = trace_enabled;
         self.bus.trace.max_samples = trace_max;
         self.bus.logic.max_samples = logic_max;
@@ -1227,6 +1233,9 @@ impl Ch585Machine {
         let adc_temp = self.bus.adc.temp_c;
         let adc_cal = self.bus.adc.calibration.clone();
         let adc_src_ohm = self.bus.adc.pin_source_ohm;
+        let adc_touch_base = self.bus.adc.touch_base_pf;
+        let adc_touch_delta = self.bus.adc.touch_delta_pf;
+        let adc_nfc_mv = self.bus.adc.nfc_energy_mv;
         let host_attached = self.bus.usbhs.host_attached;
 
         self.cpu.reset();
@@ -1264,6 +1273,9 @@ impl Ch585Machine {
         self.bus.adc.temp_c = adc_temp;
         self.bus.adc.calibration = adc_cal;
         self.bus.adc.pin_source_ohm = adc_src_ohm;
+        self.bus.adc.touch_base_pf = adc_touch_base;
+        self.bus.adc.touch_delta_pf = adc_touch_delta;
+        self.bus.adc.nfc_energy_mv = adc_nfc_mv;
         self.bus.uarts = [
             Uart::new(0, irq::UART0),
             Uart::new(1, irq::UART1),
@@ -2475,6 +2487,16 @@ impl Ch585Machine {
     /// Attach a virtual I2C slave device onto this chip's hardware I2C controller (`0x4000_4800`).
     pub fn attach_i2c_slave(&mut self, slave: Box<dyn I2cSlave>) {
         self.bus.i2c.attach_slave(slave);
+    }
+
+    /// Set TouchKey capacitive delta (in pF) on ADC/TouchKey channel `ch` (`0..14`).
+    pub fn set_touch_pf(&mut self, ch: usize, delta_pf: f32) {
+        self.bus.adc.set_touch_pf(ch, delta_pf);
+    }
+
+    /// Set TouchKey finger-touch state (`pressed = true` -> +10 pF, `false` -> 0 pF) on channel `ch`.
+    pub fn set_touch_pressed(&mut self, ch: usize, pressed: bool) {
+        self.bus.adc.set_touch_pressed(ch, pressed);
     }
 
     pub fn on_pin_change(

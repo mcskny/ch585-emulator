@@ -58,10 +58,17 @@ pub struct Adc {
     pub noise_mv: [u16; 14],
     pub vbat_mv: i32,
     pub temp_c: i32,
+    /// Per-channel baseline TouchKey PCB capacitance in pF (default 15.0 pF).
+    pub touch_base_pf: [f32; 14],
+    /// Per-channel external finger/touch delta capacitance in pF (default 0.0 pF).
+    pub touch_delta_pf: [f32; 14],
+    /// Optional NFC energy check channel voltage (`ch == 16`, in mV).
+    pub nfc_energy_mv: i32,
     rng_state: u64,
 
     // Internal conversion state
     converting: bool,
+    tkey_converting: bool,
     conv_cycles_rem: u32,
     scan_step: u8,
     auto_timer: u32,
@@ -105,8 +112,12 @@ impl Adc {
             noise_mv: [0; 14],
             vbat_mv: 3300,
             temp_c: 25,
+            touch_base_pf: [15.0; 14],
+            touch_delta_pf: [0.0; 14],
+            nfc_energy_mv: 0,
             rng_state: 0x5850_1234_ABCD_EF01,
             converting: false,
+            tkey_converting: false,
             conv_cycles_rem: 0,
             scan_step: 0,
             auto_timer: 0,
@@ -234,9 +245,62 @@ impl Adc {
             }
         } else if ch == 14 {
             self.vbat_mv
+        } else if ch == 16 {
+            self.nfc_energy_mv
         } else {
             0
         }
+    }
+
+    pub fn set_touch_pf(&mut self, ch: usize, delta_pf: f32) {
+        if ch < 14 {
+            self.touch_delta_pf[ch] = delta_pf.max(0.0);
+        }
+    }
+
+    pub fn set_touch_pressed(&mut self, ch: usize, pressed: bool) {
+        if ch < 14 {
+            self.touch_delta_pf[ch] = if pressed { 10.0 } else { 0.0 };
+        }
+    }
+
+    #[inline]
+    fn tkey_cycles_per_sample(&self) -> u32 {
+        let disch = (((self.tkey_count >> 5) & 0x07) as u32) + 1;
+        let charg = ((self.tkey_count & 0x1F) as u32) + 3;
+        let div_scale = ((self.cfg >> 6) & 3) as u32 + 1;
+        ((disch + charg) * div_scale).clamp(16, 400)
+    }
+
+    fn sample_tkey_raw12(&mut self, ch: u8, vdd_mv: i32) -> u16 {
+        if (self.tkey_cfg & 0x01) == 0 {
+            return 0; // RB_TKEY_PWR_ON off
+        }
+        let idx = (ch as usize).min(13);
+        let base_pf = if (self.tkey_cfg & 0x04) != 0 && (self.tkey_sel & (1u32 << (18 + idx))) != 0 {
+            self.touch_base_pf[idx].max(1.0) * 0.70
+        } else {
+            self.touch_base_pf[idx].max(1.0)
+        };
+        let c_pf = (base_pf + self.touch_delta_pf[idx].max(0.0)) as f64;
+        let i_ua = if (self.tkey_cfg & 0x02) != 0 { 6.0 } else { 10.0 };
+        let charg_cnt = ((self.tkey_count & 0x1F) as f64) + 3.0;
+        let t_us = charg_cnt * 0.25; // nominal 4 MHz Tadc step
+        let noise = self.next_noise_mv(idx as u8) as f64;
+        let mv = ((i_ua * t_us / c_pf) * 1000.0 + noise).clamp(0.0, vdd_mv.max(1800) as f64);
+
+        let ga = (self.cfg >> 4) & 0x03;
+        let gain2 = (self.convert & 0x02) != 0;
+        let raw = match (gain2, ga) {
+            (false, 0) => (mv + 3150.0) * 512.0 / 1050.0,
+            (false, 1) => (mv + 1050.0) * 1024.0 / 1050.0,
+            (false, 2) => mv * 2048.0 / 1050.0,
+            (false, 3) | (true, 0) => (mv - 525.0) * 4096.0 / 1050.0,
+            (true, 1) => (mv - 788.0) * 8192.0 / 1050.0,
+            (true, 2) => (mv - 919.0) * 16384.0 / 1050.0,
+            _ => (mv - 984.0) * 32768.0 / 1050.0,
+        };
+        raw.round().clamp(0.0, 4095.0) as u16
     }
 
     pub fn set_noise_seed(&mut self, seed: u64) {
@@ -491,20 +555,30 @@ impl Adc {
         self.conv_cycles_rem = 0;
 
         let time_s = (total_cycles as f64) / (sys_clk_hz.max(1) as f64);
-        let is_scan = self.scan_enabled();
+        let is_scan = if self.tkey_converting {
+            ((self.scan_cfg2 >> 24) & 0x0F) > 0 && (self.scan_cfg2 & (1 << 28)) == 0
+        } else {
+            self.scan_enabled()
+        };
         let active_ch = if is_scan {
             self.scan_channel_at(self.scan_step)
         } else {
             self.channel & 0x1F
         };
 
-        let noise_delta = self.next_noise_mv(active_ch);
-        let sample = self.voltage_to_raw12_calibrated(active_ch, time_s, gpio, noise_delta);
+        let sample = if self.tkey_converting {
+            self.sample_tkey_raw12(active_ch, self.vbat_mv)
+        } else {
+            let noise_delta = self.next_noise_mv(active_ch);
+            self.voltage_to_raw12_calibrated(active_ch, time_s, gpio, noise_delta)
+        };
         self.data = sample;
         self.int_flag |= 0x80; // RB_ADC_IF_EOC
 
-        // Write DMA if enabled
-        if (self.ctrl_dma & 0x01) != 0 && self.dma_end > self.dma_beg {
+        // Write DMA if enabled (ADC or TouchKey DMA)
+        let dma_enabled = (self.ctrl_dma & 0x01) != 0
+            || (self.tkey_converting && (self.tkey_cfg & 0x40) != 0);
+        if dma_enabled && self.dma_end > self.dma_beg {
             self.dma_active_step = true;
             let addr = (self.dma_now & 0x1FFFF) as usize;
             if addr + 2 <= sram.len() {
@@ -533,16 +607,20 @@ impl Adc {
             // Scan finished!
             self.scan_step = 0;
             self.converting = false;
+            self.tkey_converting = false;
+            self.tkey_convert &= !0x01;
             self.convert &= !0x81; // clear RB_ADC_START & RB_ADC_EOC_X
             self.scan_cfg2 |= 1 << 31; // RB_ADC_IF_SCAN_END
             self.sync_irq(pfic);
         } else {
             // Single or continuous conversion finished
-            let cont = (self.ctrl_dma & 0x40) != 0 && (self.dma_if & 0x08) == 0;
+            let cont = !self.tkey_converting && (self.ctrl_dma & 0x40) != 0 && (self.dma_if & 0x08) == 0;
             if cont {
                 self.conv_cycles_rem = self.conv_cycles_per_sample();
             } else {
                 self.converting = false;
+                self.tkey_converting = false;
+                self.tkey_convert &= !0x01;
                 self.convert &= !0x81;
             }
             self.sync_irq(pfic);
@@ -595,10 +673,18 @@ impl Adc {
         match offset {
             0x54 => self.tkey_count = val,
             0x56 => {
-                // TouchKey_ExcutSingleConver sets RB_TKEY_START=1 and polls until 0
-                self.tkey_convert = val & !0x01;
-                self.data = 1800; // baseline capacitance count
-                self.int_flag |= 0x80;
+                // Writing R8_TKEY_CONVERT clears RB_ADC_IF_EOC; bit0=1 starts capacitive conversion
+                self.int_flag &= !0x80;
+                self.tkey_convert = val;
+                if (val & 0x01) != 0 {
+                    self.tkey_converting = true;
+                    self.converting = true;
+                    self.scan_step = 0;
+                    self.conv_cycles_rem = self.tkey_cycles_per_sample();
+                } else {
+                    self.tkey_converting = false;
+                    self.converting = false;
+                }
             }
             0x57 => self.tkey_cfg = val,
             0x58 => self.channel = val,
