@@ -14,6 +14,8 @@ use crate::peripherals::adc::Adc;
 use crate::peripherals::gpio::{ExtPinDrive, ExtPull, Gpio, PinElectricState};
 use crate::peripherals::i2c::{I2c, I2cSlave};
 use crate::peripherals::irq;
+use crate::peripherals::lcd::Lcd;
+use crate::peripherals::led::Led;
 use crate::peripherals::pwm::PwmX;
 use crate::peripherals::rtc::Rtc;
 use crate::peripherals::spi::Spi;
@@ -58,6 +60,8 @@ pub struct SysBus {
     pub spis: [Spi; 2],
     pub i2c: I2c,
     pub pwm: PwmX,
+    pub lcd: Lcd,
+    pub led: Led,
     pub usbfs: UsbFs,
     pub usbhs: UsbHs,
     pub ble: BleBridge,
@@ -142,6 +146,8 @@ impl SysBus {
             ],
             i2c: I2c::new(),
             pwm: PwmX::new(),
+            lcd: Lcd::new(),
+            led: Led::new(),
             usbfs: UsbFs::new(),
             usbhs: UsbHs::new(),
             ble: BleBridge::new(),
@@ -573,6 +579,7 @@ impl SysBus {
             if (slp1 & 0x04) == 0 {
                 self.pwm.step(cycles, &mut self.pfic);
             }
+            self.led.step(cycles, &mut self.pfic, &self.sram);
         }
 
         if (slp1 & 0x10) == 0 && (!deep_pwr_down || (self.sys.slp_wake_ctrl & 0x01) != 0) {
@@ -607,7 +614,7 @@ impl SysBus {
                 dma_mask |= 1 << (5 + s);
             }
         }
-        if self.usbhs.dma_active_step || self.usbfs.dma_active_step {
+        if self.usbhs.dma_active_step || self.usbfs.dma_active_step || self.led.dma_active_step {
             dma_mask |= 1 << 7;
         }
         self.last_dma_mask = dma_mask;
@@ -695,9 +702,11 @@ impl SysBus {
             0x4000_4400..=0x4000_441F => self.spis[1].read_u8(addr - 0x4000_4400),
             0x4000_4800..=0x4000_4823 => self.i2c.read_u8(addr - 0x4000_4800),
             0x4000_5000..=0x4000_5017 => self.pwm.read_u8(addr - 0x4000_5000),
+            0x4000_6000..=0x4000_6017 => self.lcd.read_u8(addr - 0x4000_6000),
             0x4000_8000..=0x4000_8073 => self.usbfs.read_u8(addr - 0x4000_8000),
             0x4000_9000..=0x4000_9203 => self.usbhs.read_u8(addr - 0x4000_9000),
             0x4000_C000..=0x4000_DFFF => self.ble.read_u8(addr - 0x4000_C000),
+            0x4000_F000..=0x4000_F01F => self.led.read_u8(addr - 0x4000_F000),
             _ => {
                 self.record_unknown_mmio(addr);
                 0
@@ -778,6 +787,10 @@ impl SysBus {
                 self.pwm.write_u8(addr - 0x4000_5000, val);
                 self.mmio_sync_requested = true;
             }
+            0x4000_6000..=0x4000_6017 => {
+                self.lcd.write_u8(addr - 0x4000_6000, val);
+                self.mmio_sync_requested = true;
+            }
             0x4000_8000..=0x4000_8073 => {
                 self.usbfs.write_u8(addr - 0x4000_8000, val);
                 self.mmio_sync_requested = true;
@@ -787,6 +800,10 @@ impl SysBus {
                 self.mmio_sync_requested = true;
             }
             0x4000_C000..=0x4000_DFFF => self.ble.write_u8(addr - 0x4000_C000, val),
+            0x4000_F000..=0x4000_F01F => {
+                self.led.write_u8(addr - 0x4000_F000, val);
+                self.mmio_sync_requested = true;
+            }
             _ => {
                 self.record_unknown_mmio(addr);
             }
@@ -820,8 +837,10 @@ impl SysBus {
             0x4000_4400..=0x4000_441F => self.spis[1].read_u32(addr - 0x4000_4400),
             0x4000_4800..=0x4000_4823 => self.i2c.read_u32(addr - 0x4000_4800),
             0x4000_5000..=0x4000_5017 => self.pwm.read_u32(addr - 0x4000_5000),
+            0x4000_6000..=0x4000_6017 => self.lcd.read_u32(addr - 0x4000_6000),
             0x4000_8000..=0x4000_8073 => self.usbfs.read_u32(addr - 0x4000_8000),
             0x4000_9000..=0x4000_9203 => self.usbhs.read_u32(addr - 0x4000_9000),
+            0x4000_F000..=0x4000_F01F => self.led.read_u32(addr - 0x4000_F000),
             _ => {
                 let b0 = self.mmio_read_u8(addr) as u32;
                 let b1 = self.mmio_read_u8(addr + 1) as u32;
@@ -900,12 +919,20 @@ impl SysBus {
                 self.pwm.write_u32(addr - 0x4000_5000, val);
                 self.mmio_sync_requested = true;
             }
+            0x4000_6000..=0x4000_6017 => {
+                self.lcd.write_u32(addr - 0x4000_6000, val);
+                self.mmio_sync_requested = true;
+            }
             0x4000_8000..=0x4000_8073 => {
                 self.usbfs.write_u32(addr - 0x4000_8000, val);
                 self.mmio_sync_requested = true;
             }
             0x4000_9000..=0x4000_9203 => {
                 self.usbhs.write_u32(addr - 0x4000_9000, val);
+                self.mmio_sync_requested = true;
+            }
+            0x4000_F000..=0x4000_F01F => {
+                self.led.write_u32(addr - 0x4000_F000, val);
                 self.mmio_sync_requested = true;
             }
             _ => {
@@ -953,6 +980,10 @@ impl Bus for SysBus {
         if (addr & 1) == 0 && (0x4000_4800..=0x4000_4822).contains(&addr) {
             self.flush_pending_peripherals();
             return self.i2c.read_u16(addr - 0x4000_4800);
+        }
+        if (addr & 1) == 0 && (0x4000_F000..=0x4000_F01E).contains(&addr) {
+            self.flush_pending_peripherals();
+            return self.led.read_u16(addr - 0x4000_F000);
         }
         let b0 = self.read_u8(addr) as u16;
         let b1 = self.read_u8(addr.wrapping_add(1)) as u16;
@@ -1034,6 +1065,12 @@ impl Bus for SysBus {
         if (addr & 1) == 0 && (0x4000_4800..=0x4000_4822).contains(&addr) {
             self.flush_pending_peripherals();
             self.i2c.write_u16(addr - 0x4000_4800, val);
+            self.mmio_sync_requested = true;
+            return;
+        }
+        if (addr & 1) == 0 && (0x4000_F000..=0x4000_F01E).contains(&addr) {
+            self.flush_pending_peripherals();
+            self.led.write_u16(addr - 0x4000_F000, val);
             self.mmio_sync_requested = true;
             return;
         }
@@ -1236,6 +1273,8 @@ impl Ch585Machine {
         self.bus.spis = [Spi::new(0, Some(irq::SPI0)), Spi::new(1, None)];
         self.bus.i2c.reset();
         self.bus.pwm = PwmX::new();
+        self.bus.lcd.reset();
+        self.bus.led.reset();
         self.bus.usbfs.reset();
         self.bus.usbhs = UsbHs::new();
         self.bus.usbhs.host_attached = host_attached;
@@ -1832,6 +1871,9 @@ impl Ch585Machine {
                 budget = budget.min(pwm_c.max(1));
             }
         }
+        if let Some(led_c) = self.bus.led.next_event_cycles() {
+            budget = budget.min(led_c.max(1));
+        }
         if (slp1 & 0x08) == 0 {
             if let Some(i2c_c) = self.bus.i2c.next_event_cycles() {
                 budget = budget.min(i2c_c.max(1));
@@ -2182,6 +2224,7 @@ impl Ch585Machine {
                 && (self.bus.spis[s].total_cnt > 0 || !self.bus.spis[s].fifo.is_empty())
         });
         let i2c_block = (slp1 & 0x08) == 0 && self.bus.i2c.is_busy_or_pending();
+        let led_block = self.bus.led.is_busy();
         let osc_cal_block =
             (self.bus.sys.osc_cal_ctrl & 0x20) != 0 && (self.bus.sys.osc_cal_ctrl & 0x08) == 0;
 
@@ -2253,7 +2296,7 @@ impl Ch585Machine {
         }
 
         let any_periph_block =
-            usb_block || adc_block || tmr_block || pwm_block || uart_block || spi_block || i2c_block || osc_cal_block;
+            usb_block || adc_block || tmr_block || pwm_block || uart_block || spi_block || i2c_block || led_block || osc_cal_block;
         if any_periph_block || max_cyc < 2 {
             let st = &mut self.bus.idle_skip_stats;
             if usb_block {
