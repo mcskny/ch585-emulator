@@ -130,3 +130,60 @@ fn test_gdb_rsp_tcp_loopback_session() {
     client_handle.join().unwrap();
     assert_eq!(mach.cpu.regs[1], 7);
 }
+
+#[test]
+fn test_gdb_rsp_data_watchpoints_write_read_access() {
+    let mut mach = Ch585Machine::new();
+    // Pre-seed 0x2000_0204 with 0x12345678
+    mach.bus.sram[0x204..0x208].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+
+    let prog = [
+        0x2000_00B7u32, // lui x1, 0x20000
+        0x02A0_0113u32, // addi x2, x0, 42
+        0x2020_A023u32, // sw x2, 0x200(x1)
+        0x2040_A183u32, // lw x3, 0x204(x1)
+        0x0000_006Fu32, // j .
+    ];
+    for (i, w) in prog.iter().enumerate() {
+        mach.bus.flash[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+
+    let mut sess = DebugSession::new();
+    // Set write watchpoint at 0x2000_0200 (4 bytes) and read watchpoint at 0x2000_0204 (4 bytes)
+    assert_eq!(
+        sess.handle_packet(&mut mach, "Z2,20000200,4"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert_eq!(
+        sess.handle_packet(&mut mach, "Z3,20000204,4"),
+        GdbAction::Reply("OK".to_string())
+    );
+
+    // Continue should stop on write to 0x2000_0200
+    assert_eq!(
+        sess.handle_packet(&mut mach, "c"),
+        GdbAction::Reply("T05watch:20000200;".to_string())
+    );
+    assert_eq!(
+        u32::from_le_bytes(mach.bus.sram[0x200..0x204].try_into().unwrap()),
+        42
+    );
+
+    // Continue again should stop on read from 0x2000_0204
+    assert_eq!(
+        sess.handle_packet(&mut mach, "c"),
+        GdbAction::Reply("T05rwatch:20000204;".to_string())
+    );
+    assert_eq!(mach.cpu.regs[3], 0x1234_5678);
+
+    // Clear watchpoints and verify watch_active is disabled
+    assert_eq!(
+        sess.handle_packet(&mut mach, "z2,20000200,4"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert_eq!(
+        sess.handle_packet(&mut mach, "z3,20000204,4"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert!(!mach.bus.watch_active);
+}

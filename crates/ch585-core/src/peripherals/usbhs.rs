@@ -3,6 +3,63 @@ use std::collections::VecDeque;
 use crate::peripherals::irq;
 use crate::pfic::Pfic;
 
+/// Speed of a virtual USB device attached to the USB 2.0 High-Speed host port (`U2H`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UsbHostSpeed {
+    Full = 0x0000,
+    Low = 0x0200,
+    #[default]
+    High = 0x0400,
+}
+
+/// Virtual USB device attached to `UsbHs` when operating in host mode (`U2H_*`).
+#[derive(Debug, Clone)]
+pub struct UsbHostVirtualDev {
+    pub speed: UsbHostSpeed,
+    pub address: u8,
+    pub configured: u8,
+    pub device_desc: Vec<u8>,
+    pub config_desc: Vec<u8>,
+    pub pending_ctrl_in: VecDeque<u8>,
+    pub ep_in_queues: [VecDeque<Vec<u8>>; 16],
+    pub ep_out_log: [Vec<Vec<u8>>; 16],
+    pub setup_log: Vec<[u8; 8]>,
+    pub stall_ep_mask: u16,
+    pub nak_ep_mask: u16,
+}
+
+impl Default for UsbHostVirtualDev {
+    fn default() -> Self {
+        Self::new_hs()
+    }
+}
+
+impl UsbHostVirtualDev {
+    pub fn new_hs() -> Self {
+        Self {
+            speed: UsbHostSpeed::High,
+            address: 0,
+            configured: 0,
+            device_desc: vec![
+                18, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 64,
+                0x86, 0x1A, 0x58, 0x58, 0x00, 0x01, 0x01, 0x02, 0x00, 0x01,
+            ],
+            config_desc: vec![9, 0x02, 9, 0, 1, 1, 0, 0x80, 50],
+            pending_ctrl_in: VecDeque::new(),
+            ep_in_queues: std::array::from_fn(|_| VecDeque::new()),
+            ep_out_log: std::array::from_fn(|_| Vec::new()),
+            setup_log: Vec::new(),
+            stall_ep_mask: 0,
+            nak_ep_mask: 0,
+        }
+    }
+
+    pub fn queue_in(&mut self, ep: u8, data: impl Into<Vec<u8>>) {
+        let idx = (ep as usize) & 0x0F;
+        self.ep_in_queues[idx].push_back(data.into());
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UsbPacketLog {
     pub ep: u8,
@@ -82,6 +139,33 @@ pub struct UsbHs {
     pub ep_r_iso: u16,    // 0xBE
     pub pll_ctrl: u8,     // 0x200
 
+    // USB 2.0 High-Speed Host registers (0x4000_9100..=0x4000_913F)
+    pub u2h_cfg: u8,          // 0x100
+    pub u2h_int_en: u8,       // 0x102
+    pub u2h_dev_ad: u8,       // 0x103
+    pub u2h_control: u32,     // 0x104
+    pub u2h_int_flag: u8,     // 0x108
+    pub u2h_int_st: u8,       // 0x109
+    pub u2h_mis_st: u8,       // 0x10A
+    pub u2h_lpm_data: u32,    // 0x10C
+    pub u2h_split_data: u32,  // 0x110
+    pub u2h_frame: u32,       // 0x114
+    pub u2h_tx_len: u16,      // 0x118
+    pub u2h_rx_len: u16,      // 0x11C
+    pub u2h_rx_max_len: u16,  // 0x120
+    pub u2h_rx_dma: u32,      // 0x124
+    pub u2h_tx_dma: u32,      // 0x128
+    pub u2h_port_ctrl: u32,   // 0x12C
+    pub u2h_port_cfg: u8,     // 0x130
+    pub u2h_port_int_en: u8,  // 0x132
+    pub u2h_port_test_ct: u8, // 0x133
+    pub u2h_port_st: u16,     // 0x134
+    pub u2h_port_chg: u8,     // 0x136
+    pub u2h_bc_ctrl: u32,     // 0x13C
+    pub host_device: Option<UsbHostVirtualDev>,
+    u2h_reset_rem: u32,
+    u2h_sof_acc: u32,
+
     // Virtual USB Host state
     pub host_attached: bool,
     pub enumerated: bool,
@@ -151,6 +235,31 @@ impl UsbHs {
             ep_t_iso: 0,
             ep_r_iso: 0,
             pll_ctrl: 0,
+            u2h_cfg: 0x08,
+            u2h_int_en: 0,
+            u2h_dev_ad: 0,
+            u2h_control: 0,
+            u2h_int_flag: 0,
+            u2h_int_st: 0,
+            u2h_mis_st: 0x01, // SOF_FREE
+            u2h_lpm_data: 0,
+            u2h_split_data: 0,
+            u2h_frame: 0,
+            u2h_tx_len: 0,
+            u2h_rx_len: 0,
+            u2h_rx_max_len: 512,
+            u2h_rx_dma: 0,
+            u2h_tx_dma: 0,
+            u2h_port_ctrl: 0,
+            u2h_port_cfg: 0,
+            u2h_port_int_en: 0,
+            u2h_port_test_ct: 0,
+            u2h_port_st: 0,
+            u2h_port_chg: 0,
+            u2h_bc_ctrl: 0,
+            host_device: None,
+            u2h_reset_rem: 0,
+            u2h_sof_acc: 0,
             host_attached: true,
             enumerated: false,
             suspended: false,
@@ -191,6 +300,39 @@ impl UsbHs {
         self.string_descs.clear();
         self.hid_report_descs.clear();
         self.mis_st &= !0x81; // clear HS_MOD & READY until next reset/enum
+    }
+
+    /// Returns true if USB2 is configured in High-Speed Host mode (`R8_U2H_PORT_CFG & USBHS_UH_HOST_EN`).
+    #[inline]
+    pub fn host_enabled(&self) -> bool {
+        (self.u2h_port_cfg & 0x01) != 0
+    }
+
+    /// Attach a virtual USB device to the USBHS host root port (`U2H`).
+    pub fn attach_host_device(&mut self, dev: UsbHostVirtualDev) {
+        let mut speed_bits = dev.speed as u16;
+        if (self.u2h_cfg & 0x40) != 0 && dev.speed == UsbHostSpeed::High {
+            // USBHS_UH_FORCE_FS downgrades HS device to Full-Speed
+            speed_bits = UsbHostSpeed::Full as u16;
+        }
+        self.host_device = Some(dev);
+        self.u2h_port_st = (self.u2h_port_st & !0x0600) | speed_bits | 0x01; // PORT_CONNECT
+        self.u2h_port_chg |= 0x01; // USBHS_UHIF_PORT_CONNECT
+    }
+
+    /// Detach the virtual USB device from the USBHS host root port (`U2H`).
+    pub fn detach_host_device(&mut self) {
+        self.host_device = None;
+        self.u2h_port_st &= !(0x0001 | 0x0002); // clear PORT_CONNECT | PORT_EN
+        self.u2h_port_chg |= 0x01; // USBHS_UHIF_PORT_CONNECT
+    }
+
+    #[inline]
+    fn sync_host_irq(&self, pfic: &mut Pfic) {
+        let asserted = self.host_enabled()
+            && ((self.u2h_int_flag & self.u2h_int_en) != 0
+                || (self.u2h_port_chg & self.u2h_port_int_en) != 0);
+        pfic.sync_level_irq(irq::USB2_HOST, asserted);
     }
 
     pub fn detach(&mut self) {
@@ -336,8 +478,31 @@ impl UsbHs {
 
     /// Cycles until the next observable USBHS event (reset, transfer, detach, or SOF IRQ).
     pub fn next_event_cycles(&self, sof_irq_observable: bool) -> Option<u32> {
+        let mut host_best: Option<u32> = None;
+        if self.host_enabled() {
+            if (self.u2h_control & 0x01_0000) != 0 {
+                host_best = Some(1);
+            }
+            if self.u2h_reset_rem > 0 {
+                let r = self.u2h_reset_rem;
+                host_best = Some(host_best.map_or(r, |b| b.min(r)));
+            }
+            if (self.u2h_cfg & 0x20) != 0
+                && (self.u2h_port_st & 0x02) != 0
+                && (self.u2h_int_en & 0x20) != 0
+                && (self.u2h_int_flag & 0x20) == 0
+            {
+                let period = if (self.u2h_port_st & 0x0600) == (UsbHostSpeed::High as u16) {
+                    7800u32
+                } else {
+                    62_400u32
+                };
+                let sof_c = period.saturating_sub(self.u2h_sof_acc).max(1);
+                host_best = Some(host_best.map_or(sof_c, |b| b.min(sof_c)));
+            }
+        }
         if !self.device_enabled() || !self.host_attached {
-            return if self.bus_reset_sent
+            let dev_best = if self.bus_reset_sent
                 || self.enumerated
                 || self.suspended
                 || self.active_req.is_some()
@@ -347,11 +512,15 @@ impl UsbHs {
             } else {
                 None
             };
+            return match (host_best, dev_best) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
         }
         if self.suspended {
-            return None;
+            return host_best;
         }
-        let mut best: Option<u32> = None;
+        let mut best: Option<u32> = host_best;
         if (sof_irq_observable && (self.int_en & 0x20) != 0 && (self.int_fg & 0x20) == 0)
             || self.has_armed_iso()
         {
@@ -552,8 +721,155 @@ impl UsbHs {
         }
     }
 
+    fn step_host(&mut self, cycles: u32, pfic: &mut Pfic, sram: &mut [u8]) {
+        if self.u2h_reset_rem > 0 {
+            if self.u2h_reset_rem > cycles {
+                self.u2h_reset_rem -= cycles;
+            } else {
+                self.u2h_reset_rem = 0;
+                self.u2h_port_st &= !0x0010; // clear PORT_RST
+                self.u2h_port_chg |= 0x10; // USBHS_UHIF_PORT_RESET
+                if let Some(dev) = &mut self.host_device {
+                    dev.address = 0;
+                    dev.configured = 0;
+                    self.u2h_port_st |= 0x0002; // PORT_EN
+                    self.u2h_port_chg |= 0x02; // USBHS_UHIF_PORT_EN
+                }
+            }
+        }
+
+        if (self.u2h_cfg & 0x20) != 0 && (self.u2h_port_st & 0x02) != 0 {
+            let period = if (self.u2h_port_st & 0x0600) == (UsbHostSpeed::High as u16) {
+                7800u32
+            } else {
+                62_400u32
+            };
+            self.u2h_sof_acc = self.u2h_sof_acc.saturating_add(cycles);
+            while self.u2h_sof_acc >= period {
+                self.u2h_sof_acc -= period;
+                if (self.u2h_frame & 0x0100_0000) != 0 {
+                    let mut mframe = ((self.u2h_frame >> 16) & 0x07) + 1;
+                    let mut frame = self.u2h_frame & 0x07FF;
+                    if (self.u2h_port_st & 0x0600) != (UsbHostSpeed::High as u16) || mframe >= 8 {
+                        mframe = 0;
+                        frame = (frame + 1) & 0x07FF;
+                    }
+                    self.u2h_frame =
+                        (self.u2h_frame & 0xFF00_0000) | (mframe << 16) | frame;
+                }
+                self.u2h_int_flag |= 0x20; // USBHS_UHIF_SOF_ACT
+            }
+        }
+
+        if (self.u2h_control & 0x01_0000) != 0 {
+            self.u2h_control &= !0x01_0000;
+            let token = (self.u2h_control & 0x0F) as u8;
+            let ep = ((self.u2h_control >> 4) & 0x0F) as usize;
+            let tx_addr = (self.u2h_tx_dma & 0x1FFFF) as usize;
+            let rx_addr = (self.u2h_rx_dma & 0x1FFFF) as usize;
+            let max_rx = (self.u2h_rx_max_len as usize).min(2048);
+
+            self.dma_active_step = true;
+            self.u2h_int_flag |= 0x10; // USBHS_UHIF_TRANSFER
+
+            if let Some(dev) = &mut self.host_device {
+                if dev.address != self.u2h_dev_ad {
+                    self.u2h_int_st = 0x00;
+                } else if (dev.stall_ep_mask & (1 << ep)) != 0 {
+                    self.u2h_int_st = 0x0E; // PID_STALL
+                } else if (dev.nak_ep_mask & (1 << ep)) != 0 {
+                    self.u2h_int_st = 0x0A; // PID_NAK
+                } else {
+                    match token {
+                        0x0D => {
+                            // PID_SETUP
+                            if tx_addr + 8 <= sram.len() {
+                                let mut setup = [0u8; 8];
+                                setup.copy_from_slice(&sram[tx_addr..tx_addr + 8]);
+                                dev.setup_log.push(setup);
+                                let req_type = setup[0];
+                                let b_req = setup[1];
+                                let w_val = u16::from_le_bytes([setup[2], setup[3]]);
+                                let w_len = u16::from_le_bytes([setup[6], setup[7]]) as usize;
+                                if (req_type & 0x80) != 0 && b_req == 0x06 {
+                                    // GET_DESCRIPTOR
+                                    dev.pending_ctrl_in.clear();
+                                    let desc = match (w_val >> 8) as u8 {
+                                        1 => &dev.device_desc[..],
+                                        2 => &dev.config_desc[..],
+                                        _ => &[][..],
+                                    };
+                                    let n = desc.len().min(w_len);
+                                    dev.pending_ctrl_in.extend(&desc[..n]);
+                                } else if req_type == 0x00 && b_req == 0x05 {
+                                    // SET_ADDRESS
+                                    dev.address = setup[2] & 0x7F;
+                                } else if req_type == 0x00 && b_req == 0x09 {
+                                    // SET_CONFIGURATION
+                                    dev.configured = setup[2];
+                                }
+                                self.u2h_int_st = 0x02; // PID_ACK
+                            } else {
+                                self.u2h_int_st = 0x00;
+                            }
+                        }
+                        0x09 => {
+                            // PID_IN
+                            if ep == 0 {
+                                let take = dev.pending_ctrl_in.len().min(max_rx).min(64);
+                                let mut buf = Vec::with_capacity(take);
+                                for _ in 0..take {
+                                    if let Some(b) = dev.pending_ctrl_in.pop_front() {
+                                        buf.push(b);
+                                    }
+                                }
+                                if rx_addr + buf.len() <= sram.len() {
+                                    sram[rx_addr..rx_addr + buf.len()].copy_from_slice(&buf);
+                                }
+                                self.u2h_rx_len = buf.len() as u16;
+                                self.u2h_int_st = 0x02; // PID_ACK
+                            } else if let Some(pkt) = dev.ep_in_queues[ep].pop_front() {
+                                let take = pkt.len().min(max_rx);
+                                if rx_addr + take <= sram.len() {
+                                    sram[rx_addr..rx_addr + take].copy_from_slice(&pkt[..take]);
+                                }
+                                self.u2h_rx_len = take as u16;
+                                self.u2h_int_st = 0x02; // PID_ACK
+                            } else {
+                                self.u2h_rx_len = 0;
+                                self.u2h_int_st = 0x0A; // PID_NAK
+                            }
+                        }
+                        0x01 => {
+                            // PID_OUT
+                            let len = (self.u2h_tx_len as usize).min(2048);
+                            if tx_addr + len <= sram.len() {
+                                dev.ep_out_log[ep].push(sram[tx_addr..tx_addr + len].to_vec());
+                                self.u2h_int_st = 0x02; // PID_ACK
+                            } else {
+                                self.u2h_int_st = 0x00;
+                            }
+                        }
+                        _ => {
+                            self.u2h_int_st = 0x00;
+                        }
+                    }
+                }
+            } else {
+                self.u2h_int_st = 0x00;
+            }
+        }
+
+        self.sync_host_irq(pfic);
+    }
+
     pub fn step(&mut self, cycles: u32, pfic: &mut Pfic, sram: &mut [u8]) {
         self.dma_active_step = false;
+        if self.host_enabled() {
+            self.step_host(cycles, pfic, sram);
+        } else {
+            pfic.sync_level_irq(irq::USB2_HOST, false);
+        }
         if !self.device_enabled() || !self.host_attached {
             if self.bus_reset_sent
                 || self.enumerated
@@ -911,6 +1227,32 @@ impl UsbHs {
             0xBD => (self.ep_t_iso >> 8) as u8,
             0xBE => self.ep_r_iso as u8,
             0xBF => (self.ep_r_iso >> 8) as u8,
+            0x100 => self.u2h_cfg,
+            0x102 => self.u2h_int_en,
+            0x103 => self.u2h_dev_ad,
+            0x104..=0x107 => (self.u2h_control >> ((offset - 0x104) * 8)) as u8,
+            0x108 => self.u2h_int_flag,
+            0x109 => self.u2h_int_st,
+            0x10A => self.u2h_mis_st,
+            0x10C..=0x10F => (self.u2h_lpm_data >> ((offset - 0x10C) * 8)) as u8,
+            0x110..=0x113 => (self.u2h_split_data >> ((offset - 0x110) * 8)) as u8,
+            0x114..=0x117 => (self.u2h_frame >> ((offset - 0x114) * 8)) as u8,
+            0x118 => self.u2h_tx_len as u8,
+            0x119 => (self.u2h_tx_len >> 8) as u8,
+            0x11C => self.u2h_rx_len as u8,
+            0x11D => (self.u2h_rx_len >> 8) as u8,
+            0x120 => self.u2h_rx_max_len as u8,
+            0x121 => (self.u2h_rx_max_len >> 8) as u8,
+            0x124..=0x127 => (self.u2h_rx_dma >> ((offset - 0x124) * 8)) as u8,
+            0x128..=0x12B => (self.u2h_tx_dma >> ((offset - 0x128) * 8)) as u8,
+            0x12C..=0x12F => (self.u2h_port_ctrl >> ((offset - 0x12C) * 8)) as u8,
+            0x130 => self.u2h_port_cfg,
+            0x132 => self.u2h_port_int_en,
+            0x133 => self.u2h_port_test_ct,
+            0x134 => self.u2h_port_st as u8,
+            0x135 => (self.u2h_port_st >> 8) as u8,
+            0x136 => self.u2h_port_chg,
+            0x13C..=0x13F => (self.u2h_bc_ctrl >> ((offset - 0x13C) * 8)) as u8,
             0x200 => self.pll_ctrl,
             _ => 0,
         }
@@ -1013,6 +1355,85 @@ impl UsbHs {
             0xBD => self.ep_t_iso = (self.ep_t_iso & 0x00FF) | ((val as u16) << 8),
             0xBE => self.ep_r_iso = (self.ep_r_iso & 0xFF00) | (val as u16),
             0xBF => self.ep_r_iso = (self.ep_r_iso & 0x00FF) | ((val as u16) << 8),
+            0x100 => {
+                if (val & 0x04) != 0 {
+                    // USBHS_UH_CLR_ALL
+                    self.u2h_int_flag = 0;
+                    self.u2h_port_chg = 0;
+                }
+                if (val & 0x03) != 0 {
+                    // USBHS_RST_SIE / USBHS_RST_LINK
+                    self.u2h_control &= !0x01_0000;
+                    self.u2h_dev_ad = 0;
+                }
+                self.u2h_cfg = val & !0x04;
+            }
+            0x102 => self.u2h_int_en = val,
+            0x103 => self.u2h_dev_ad = val & 0x7F,
+            0x104..=0x107 => {
+                let s = (offset - 0x104) * 8;
+                self.u2h_control = (self.u2h_control & !(0xFF << s)) | ((val as u32) << s);
+            }
+            0x108 => self.u2h_int_flag &= !val,
+            0x10C..=0x10F => {
+                let s = (offset - 0x10C) * 8;
+                self.u2h_lpm_data = (self.u2h_lpm_data & !(0xFF << s)) | ((val as u32) << s);
+            }
+            0x110..=0x113 => {
+                let s = (offset - 0x110) * 8;
+                self.u2h_split_data = (self.u2h_split_data & !(0xFF << s)) | ((val as u32) << s);
+            }
+            0x114..=0x117 => {
+                let s = (offset - 0x114) * 8;
+                self.u2h_frame = (self.u2h_frame & !(0xFF << s)) | ((val as u32) << s);
+                if offset == 0x117 && (self.u2h_frame & 0x0200_0000) != 0 {
+                    self.u2h_frame &= !0x0207_07FF;
+                }
+            }
+            0x118 => self.u2h_tx_len = (self.u2h_tx_len & 0xFF00) | (val as u16),
+            0x119 => self.u2h_tx_len = (self.u2h_tx_len & 0x00FF) | ((val as u16) << 8),
+            0x120 => self.u2h_rx_max_len = (self.u2h_rx_max_len & 0xFF00) | (val as u16),
+            0x121 => self.u2h_rx_max_len = (self.u2h_rx_max_len & 0x00FF) | ((val as u16) << 8),
+            0x124..=0x127 => {
+                let s = (offset - 0x124) * 8;
+                self.u2h_rx_dma = (self.u2h_rx_dma & !(0xFF << s)) | ((val as u32) << s);
+            }
+            0x128..=0x12B => {
+                let s = (offset - 0x128) * 8;
+                self.u2h_tx_dma = (self.u2h_tx_dma & !(0xFF << s)) | ((val as u32) << s);
+            }
+            0x12C..=0x12F => {
+                let s = (offset - 0x12C) * 8;
+                self.u2h_port_ctrl = (self.u2h_port_ctrl & !(0xFF << s)) | ((val as u32) << s);
+                if offset == 0x12C {
+                    if (val & 0x01) != 0 {
+                        // USBHS_UH_SET_PORT_RESET
+                        self.u2h_port_st |= 0x0010;
+                        self.u2h_reset_rem = 1000;
+                    }
+                    if (val & 0x02) != 0 {
+                        self.u2h_port_st |= 0x0004; // PORT_SUSP
+                    }
+                    if (val & 0x04) != 0 {
+                        self.u2h_port_st &= !0x0004;
+                        self.u2h_port_chg |= 0x04;
+                    }
+                    if (val & 0x10) != 0 {
+                        self.u2h_port_st &= !0x0002; // CLR_PORT_EN
+                    }
+                    if (val & 0x20) != 0 {
+                        self.u2h_port_st &= !0x0001; // CLR_PORT_CONNECT
+                    }
+                }
+            }
+            0x130 => self.u2h_port_cfg = val,
+            0x132 => self.u2h_port_int_en = val,
+            0x133 => self.u2h_port_test_ct = val,
+            0x136 => self.u2h_port_chg &= !val,
+            0x13C..=0x13F => {
+                let s = (offset - 0x13C) * 8;
+                self.u2h_bc_ctrl = (self.u2h_bc_ctrl & !(0xFF << s)) | ((val as u32) << s);
+            }
             0x200 => self.pll_ctrl = val,
             _ => {}
         }

@@ -105,6 +105,9 @@ pub struct SysBus {
     pub last_dma_mask: u8,
     in_dma_stall: bool,
     pub trace: TraceBuffer,
+    pub watch_active: bool,
+    pub last_mem_read: Option<(u32, u8)>,
+    pub last_mem_write: Option<(u32, u8)>,
 }
 
 impl Default for SysBus {
@@ -186,6 +189,9 @@ impl SysBus {
             last_dma_mask: 0,
             in_dma_stall: false,
             trace: TraceBuffer::default(),
+            watch_active: false,
+            last_mem_read: None,
+            last_mem_write: None,
         };
         bus.init_rom_cfg();
         bus
@@ -597,6 +603,7 @@ impl SysBus {
             self.usbhs.dma_active_step = false;
             if deep_pwr_down {
                 self.pfic.sync_level_irq(irq::USB2_DEVICE, false);
+                self.pfic.sync_level_irq(irq::USB2_HOST, false);
             }
         }
 
@@ -948,6 +955,9 @@ impl SysBus {
 impl Bus for SysBus {
     #[inline(always)]
     fn read_u8(&mut self, addr: u32) -> u8 {
+        if self.watch_active && self.last_mem_read.is_none() {
+            self.last_mem_read = Some((addr, 1));
+        }
         let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
         if sram_off < Self::SRAM_SIZE {
             self.sram[sram_off]
@@ -969,6 +979,9 @@ impl Bus for SysBus {
 
     #[inline(always)]
     fn read_u16(&mut self, addr: u32) -> u16 {
+        if self.watch_active {
+            self.last_mem_read = Some((addr, 2));
+        }
         let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
         if sram_off <= Self::SRAM_SIZE - 2 {
             return u16::from_le_bytes([self.sram[sram_off], self.sram[sram_off + 1]]);
@@ -992,6 +1005,9 @@ impl Bus for SysBus {
 
     #[inline(always)]
     fn read_u32(&mut self, addr: u32) -> u32 {
+        if self.watch_active {
+            self.last_mem_read = Some((addr, 4));
+        }
         if (addr & 3) == 0 {
             let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
             if sram_off <= Self::SRAM_SIZE - 4 {
@@ -1032,6 +1048,9 @@ impl Bus for SysBus {
 
     #[inline(always)]
     fn write_u8(&mut self, addr: u32, val: u8) {
+        if self.watch_active && self.last_mem_write.is_none() {
+            self.last_mem_write = Some((addr, 1));
+        }
         let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
         if sram_off < Self::SRAM_SIZE {
             self.sram[sram_off] = val;
@@ -1056,6 +1075,9 @@ impl Bus for SysBus {
 
     #[inline(always)]
     fn write_u16(&mut self, addr: u32, val: u16) {
+        if self.watch_active {
+            self.last_mem_write = Some((addr, 2));
+        }
         let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
         if (addr & 1) == 0 && sram_off <= Self::SRAM_SIZE - 2 {
             self.sram[sram_off..sram_off + 2].copy_from_slice(&val.to_le_bytes());
@@ -1080,6 +1102,9 @@ impl Bus for SysBus {
 
     #[inline(always)]
     fn write_u32(&mut self, addr: u32, val: u32) {
+        if self.watch_active {
+            self.last_mem_write = Some((addr, 4));
+        }
         if (addr & 3) == 0 {
             let sram_off = addr.wrapping_sub(0x2000_0000) as usize;
             if sram_off <= Self::SRAM_SIZE - 4 {

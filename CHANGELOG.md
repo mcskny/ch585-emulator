@@ -9,7 +9,8 @@ All notable changes to `ch585-emulator` are documented in this file.
 - **USB Full-Speed (`USB1`) & SOF-Paced Isochronous Endpoints (`peripherals/usbfs.rs`, `peripherals/usbhs.rs`)**: Added `USB1` (`0x4000_8000`, IRQ 22) with EP0–EP7, virtual FS host FSM, hot-plug/suspend/resume, and SOF-paced ISO IN/OUT support on both `USB2` (125 µs microframe) and `USB1` (1 ms frame).
 - **Hardware LED Dot-Matrix & LCD Segment Drivers (`peripherals/led.rs`, `peripherals/lcd.rs`)**: Added LED controller (`0x4000_F000`, IRQ 39, FIFO + single/loop DMA, 1/2/4/8 channels) and LCD segment controller (`0x4000_6000`, 1/2–1/4 duty, SEG0..27 × COM0..3).
 - **Physical TouchKey Capacitive Sensing (`peripherals/adc.rs`)**: Replaced the TouchKey stub with a charge-transfer capacitance model (`touch_base_pf`, `touch_delta_pf`, `nfc_energy_mv`, active shielding, and TKEY DMA).
-- **RISC-V Debug Module & GDB RSP Server (`debug.rs`, `ch585-cli`)**: Added `DebugModule`, `DebugSession`, GDB Remote Serial Protocol (`serve_gdb_tcp` / `serve_gdb_listener`), and `--gdb <host:port>` CLI flag.
+- **RISC-V Debug Module & GDB RSP Server (`debug.rs`, `ch585-cli`)**: Added `DebugModule`, `DebugSession`, GDB Remote Serial Protocol (`serve_gdb_tcp` / `serve_gdb_listener`), hardware data watchpoints (`Z2`/`Z3`/`Z4`), and `--gdb <host:port>` CLI flag.
+- **USB 2.0 High-Speed Host Mode (`peripherals/usbhs.rs`)**: Added `U2H_*` (`0x4000_9100..=0x4000_913F`, IRQ 38) root port connect/reset/SOF state machine and DMA `PID_SETUP`/`PID_IN`/`PID_OUT` transfers via `UsbHostVirtualDev`.
 - **`MultiChipCluster` SPI Bridge & Parallel Execution (`cluster.rs`, `ext.rs`)**: Added `SpiWire` (`connect_spi` / `connect_spi_duplex`), `Send` bounds on `ExternalDevice` and callbacks, and `MultiChipCluster::run_us_parallel()` using `std::thread::scope` per quantum.
 
 ## [0.2.1] — 2026-11-29

@@ -190,27 +190,94 @@ impl DebugSession {
         }
     }
 
+    fn ranges_overlap(a_start: u32, a_len: u32, b_start: u32, b_len: u32) -> bool {
+        let a_end = a_start as u64 + a_len.max(1) as u64;
+        let b_end = b_start as u64 + b_len.max(1) as u64;
+        (a_start as u64) < b_end && (b_start as u64) < a_end
+    }
+
+    fn has_watchpoints(&self) -> bool {
+        !self.write_watchpoints.is_empty()
+            || !self.read_watchpoints.is_empty()
+            || !self.access_watchpoints.is_empty()
+    }
+
+    fn check_watchpoints(&self, bus: &crate::soc::SysBus) -> Option<StopReason> {
+        if let Some((addr, width)) = bus.last_mem_write {
+            for &(w_addr, w_len) in &self.write_watchpoints {
+                if Self::ranges_overlap(addr, width as u32, w_addr, w_len) {
+                    return Some(StopReason::WatchWrite(w_addr));
+                }
+            }
+            for &(w_addr, w_len) in &self.access_watchpoints {
+                if Self::ranges_overlap(addr, width as u32, w_addr, w_len) {
+                    return Some(StopReason::WatchAccess(w_addr));
+                }
+            }
+        }
+        if let Some((addr, width)) = bus.last_mem_read {
+            for &(w_addr, w_len) in &self.read_watchpoints {
+                if Self::ranges_overlap(addr, width as u32, w_addr, w_len) {
+                    return Some(StopReason::WatchRead(w_addr));
+                }
+            }
+            for &(w_addr, w_len) in &self.access_watchpoints {
+                if Self::ranges_overlap(addr, width as u32, w_addr, w_len) {
+                    return Some(StopReason::WatchAccess(w_addr));
+                }
+            }
+        }
+        None
+    }
+
     pub fn step_one(&mut self, mach: &mut Ch585Machine) -> StopReason {
         self.dm.halted = false;
+        let watch = self.has_watchpoints();
+        mach.bus.watch_active = watch;
+        mach.bus.last_mem_read = None;
+        mach.bus.last_mem_write = None;
         mach.step();
+        mach.bus.watch_active = false;
         self.dm.halted = true;
+        if watch {
+            if let Some(reason) = self.check_watchpoints(&mach.bus) {
+                self.last_stop = reason;
+                return reason;
+            }
+        }
         self.last_stop = StopReason::Step;
         StopReason::Step
     }
 
     pub fn continue_run(&mut self, mach: &mut Ch585Machine, max_cycles: u64) -> StopReason {
         self.dm.halted = false;
+        let watch = self.has_watchpoints();
+        mach.bus.watch_active = watch;
         let mut ran = 0u64;
         while ran < max_cycles {
+            if watch {
+                mach.bus.last_mem_read = None;
+                mach.bus.last_mem_write = None;
+            }
             let cyc = mach.step() as u64;
             ran = ran.saturating_add(cyc.max(1));
+            if watch {
+                if let Some(reason) = self.check_watchpoints(&mach.bus) {
+                    mach.bus.watch_active = false;
+                    self.dm.halted = true;
+                    self.last_stop = reason;
+                    return reason;
+                }
+            }
             let pc = mach.cpu.pc;
             if self.breakpoints.contains(&pc) {
+                mach.bus.watch_active = false;
                 self.dm.halted = true;
                 self.last_stop = StopReason::Breakpoint(pc);
                 return self.last_stop;
             }
         }
+        mach.bus.watch_active = false;
         self.dm.halted = true;
         self.last_stop = StopReason::CycleLimit;
         StopReason::CycleLimit

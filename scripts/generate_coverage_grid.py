@@ -52,7 +52,7 @@ ITEMS = [
     ("SPI0..1 host transfers & DMA", "verified"),
     ("I2C hardware peripheral", "verified"),
     ("RTC 32 kHz counter & alarm wakeup", "verified"),
-    ("USB 2.0 HS bus reset & enum", "verified"),
+    ("USB 2.0 HS device/host & enum", "verified"),
     ("USB Device/Config/HID descriptors", "verified"),
     ("USB EP1..EP7 IN/OUT DMA transfers", "verified"),
     ("USB hot-plug VBUS detach/re-enum", "verified"),
@@ -85,7 +85,7 @@ ITEMS = [
     ("SWD/DM & GDB RSP debug server", "verified"),
     ("ch585-wasm ABI v2 cdylib target", "verified"),
     ("QFN48 & logic analyzer web UI", "verified"),
-    ("78 workspace tests (0 failed)", "verified"),
+    ("82 workspace tests (0 failed)", "verified"),
     ("Zero-warning rustdoc & CI workflow", "verified"),
     # --- Bridged / Pre-silicon (16) ---
     ("WCH CH585M silicon parity", "partial"),

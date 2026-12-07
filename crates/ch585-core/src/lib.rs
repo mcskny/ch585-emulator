@@ -46,7 +46,7 @@ pub mod prelude {
     pub use crate::peripherals::led::Led;
     pub use crate::peripherals::sys::{CurrentTable, IdleSkipStats, PowerMode, PowerReport};
     pub use crate::peripherals::usbfs::UsbFs;
-    pub use crate::peripherals::usbhs::{UsbHs, UsbPacketLog};
+    pub use crate::peripherals::usbhs::{UsbHostSpeed, UsbHostVirtualDev, UsbHs, UsbPacketLog};
     pub use crate::profiler::{Profiler, ProfilerReport};
     pub use crate::report::{MachineReport, PerfStats};
     pub use crate::rf::{
