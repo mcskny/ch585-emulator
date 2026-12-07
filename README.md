@@ -15,7 +15,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
 <p align="center">
   <img src="docs/coverage-grid.png" alt="CH585M Emulator Architecture & Feature Coverage" width="900" />
 </p>
-<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (77/100 verified) are complete and running; the <code>~85%</code> checklist index also includes 16 bridged pre-silicon items and 7 out-of-scope blocks (such as raw RF PHY registers and hardware AES).</sub></p>
+<p align="center"><sub>The CH585M CPU core, memory, and primary peripherals (78/100 verified) are complete and running; the <code>~86%</code> checklist index also includes 16 bridged pre-silicon items and 6 out-of-scope blocks (such as raw RF PHY registers and hardware AES).</sub></p>
 
 ---
 
@@ -42,7 +42,7 @@ A fast, **zero-dependency** Rust emulator for the **WCH CH585M** (`QingKe V3C` R
     - Dynamic device deadlines (`next_event_ns` / `on_time_reached`) honored by both active block budgets and `Sleep` fast-forward.
   - `crates/ch585-boards` provides `MacropadV2Board` (`--board macropad_v2`) as a **reference external-board plugin** showing how to attach custom PCB hardware (`PB16` ratiometric analog rail, Li-ion divider, `74HC165`, quadrature encoder, `WS2812`/`SK6812` decoder, `BQ25300` charger) purely through `ch585-core`'s `ExternalDevice` trait.
 - **Tooling & Diagnostics**
-  - Timed CLI stimuli (`--at`, `--scenario`), VCD waveform export (`--vcd`), ELF symbol/ISR/stack profiler (`--profile`), JSON calibration override (`--calibration`), deterministic differential JSON reports (`--json`), and WebAssembly + browser UI (`web/`).
+  - Timed CLI stimuli (`--at`, `--scenario`), VCD waveform export (`--vcd`), ELF symbol/ISR/stack profiler (`--profile`), JSON calibration override (`--calibration`), deterministic differential JSON reports (`--json`), RISC-V DM/SWD + GDB RSP server (`--gdb <host:port>`), and WebAssembly + browser UI (`web/`).
 
 ---
 

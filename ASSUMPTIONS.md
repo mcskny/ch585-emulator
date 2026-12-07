@@ -108,3 +108,7 @@ Because no separate public CH585 Reference Manual is distributed alongside the d
 24. **SOF-Paced USB HS & USB FS Isochronous Endpoints (`peripherals/usbhs.rs`, `peripherals/usbfs.rs`, `tests/usb_iso_tests.rs`)**:
    - **USBHS (`R16_U2EP_T_ISO` / `R16_U2EP_R_ISO`)**: Endpoints marked isochronous (`1 << ep`) execute strictly on 125 µs microframe SOF wraps (`7800` cycles) when armed with `ACK`, without toggling data PID (`in_xfer_toggle` / `out_xfer_toggle`).
    - **USBFS (`UEP_T_RES_TOUT` / `UEP_R_RES_TOUT`)**: Endpoints configured with `TOUT` handshake mode execute strictly on 1 ms frame SOF wraps (`62_400` cycles) without flipping `RB_UEP_T_TOG` / `RB_UEP_R_TOG`, asserting `RB_UIF_TRANSFER`.
+
+25. **RISC-V Debug Module (SWD DMI) & GDB RSP Server (`debug.rs`, `ch585-cli --gdb`, `tests/debug_rsp_tests.rs`)**:
+   - `DebugModule` models RISC-V Debug Spec 0.13 DMI registers (`DATA0`, `DMCONTROL` halt/resume/`ndmreset`, `DMSTATUS`, `HARTINFO`, `ABSTRACTCS`, `COMMAND` abstract GPR `0x1000..=0x101F`, `dpc` `0x07B1`, and CSR `0x0000..=0x0FFF`).
+   - `DebugSession` provides GDB Remote Serial Protocol (`$...#xx`, `g`/`G`, `p`/`P`, `m`/`M`/`X`, `s`/`c`/`vCont`, `Z0..Z4`/`z0..z4`, `qSupported`, `qXfer:features:read:target.xml`, `qRcmd` `reset`/`info`) and `serve_gdb_tcp` (`--gdb <host:port>`). Watchpoint fields (`Z2..Z4`) are stored in `DebugSession` and reported on stop, while interactive single-step/continue currently stops on SW/HW breakpoints (`Z0`/`Z1`) and cycle bounds.

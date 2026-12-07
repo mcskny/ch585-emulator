@@ -8,6 +8,7 @@ pub mod bus;
 pub mod calibration;
 pub mod cluster;
 pub mod cpu;
+pub mod debug;
 pub mod elf;
 pub mod ext;
 pub mod json;
@@ -31,6 +32,7 @@ pub mod prelude {
     };
     pub use crate::cluster::{GpioPinRef, GpioWire, I2cBus, MultiChipCluster, UartWire};
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
+    pub use crate::debug::{DebugModule, DebugSession, StopReason};
     pub use crate::elf::{ElfError, ElfImage, ElfSymbol};
     pub use crate::ext::{
         compute_pin_voltage_mv, ExternalDevice, InputReadKind, InputReadMask, PinAnalogModel,

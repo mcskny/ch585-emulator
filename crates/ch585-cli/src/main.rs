@@ -8,6 +8,7 @@ use std::time::Instant;
 use ch585_boards::{MacropadV2Board, MacropadV2Handle};
 use ch585_core::calibration::{current_table_from_json_str, AdcCalibrationModel, TimingModel};
 use ch585_core::cluster::{GpioPinRef, MultiChipCluster};
+use ch585_core::debug::serve_gdb_tcp;
 use ch585_core::json::JsonValue;
 use ch585_core::peripherals::sys::PowerMode;
 use ch585_core::report::{decode_nkro_usages, MachineReport, PerfStats};
@@ -39,6 +40,7 @@ fn print_usage() {
          \x20 --usb-plug <ms>          Re-attach virtual USB host at <ms>\n\
          \x20 --lse-fail               Simulate 32.768 kHz external crystal failure\n\
          \x20 --exact                  Disable peripheral batching (1-cycle exact peripheral stepping)\n\
+         \x20 --gdb <host:port>        Start GDB RSP debug server (e.g. 127.0.0.1:3333)\n\
          \x20 --board macropad_v2      Enable ratiometric rail, 74HC165, encoder, WS2812, BQ25300\n\
          \x20 --bat <mv>               Set initial Li-ion battery voltage in mV (default 3700 on board)\n\
          \x20 --calibration <file.json> Load combined timing/ADC/current calibration JSON\n\
@@ -130,6 +132,7 @@ fn main() {
     let mut json_out = false;
     let mut profile_en = false;
     let mut stack_limit_override: Option<u32> = None;
+    let mut gdb_addr: Option<String> = None;
     let mut vcd_out_path: Option<String> = None;
     let mut vcd_pins: Vec<(char, u8)> = Vec::new();
     let mut board_handle: Option<MacropadV2Handle> = None;
@@ -332,6 +335,11 @@ fn main() {
             "--gpio" => show_gpio = true,
             "--stats" => show_stats = true,
             "--exact" => mach.exact_periph_step = true,
+            "--gdb" => {
+                i += 1;
+                let addr = args.get(i).unwrap_or_else(|| process::exit(1)).clone();
+                gdb_addr = Some(addr);
+            }
             "--json" => json_out = true,
             "--profile" => profile_en = true,
             "--stack-limit" => {
@@ -526,6 +534,15 @@ fn main() {
     }
 
     timed_events.sort_by_key(|e| e.at_us);
+
+    if let Some(addr) = gdb_addr {
+        eprintln!("Listening for GDB RSP on {addr}...");
+        if let Err(e) = serve_gdb_tcp(&mut mach, &addr) {
+            eprintln!("GDB RSP error: {e}");
+            process::exit(1);
+        }
+        return;
+    }
 
     let print_opts = PrintOpts {
         uart_filter,

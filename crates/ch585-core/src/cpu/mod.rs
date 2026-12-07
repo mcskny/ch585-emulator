@@ -615,7 +615,7 @@ impl Cpu {
         }
     }
 
-    fn read_csr(&self, csr: u16) -> u32 {
+    pub fn read_csr(&self, csr: u16) -> u32 {
         match csr {
             0x300 => self.mstatus,
             0x301 => self.misa,
@@ -645,7 +645,7 @@ impl Cpu {
         }
     }
 
-    fn write_csr(&mut self, csr: u16, val: u32) {
+    pub fn write_csr(&mut self, csr: u16, val: u32) {
         match csr {
             0x300 => self.mstatus = val,
             0x301 => {} // misa read-only
