@@ -2,6 +2,16 @@
 
 All notable changes to `ch585-emulator` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Hardware I2C & `MultiChipCluster` I2C Bus (`peripherals/i2c.rs`, `cluster.rs`)**: Added I2C peripheral (`0x4000_4800`, IRQ 30) supporting Master/Slave, 7/10-bit addressing, dual-address + general call, PEC CRC-8, `I2cSlave`/`I2cMemorySlave` traits, and multi-chip `I2cBus` with clock stretching.
+- **USB Full-Speed (`USB1`) & SOF-Paced Isochronous Endpoints (`peripherals/usbfs.rs`, `peripherals/usbhs.rs`)**: Added `USB1` (`0x4000_8000`, IRQ 22) with EP0–EP7, virtual FS host FSM, hot-plug/suspend/resume, and SOF-paced ISO IN/OUT support on both `USB2` (125 µs microframe) and `USB1` (1 ms frame).
+- **Hardware LED Dot-Matrix & LCD Segment Drivers (`peripherals/led.rs`, `peripherals/lcd.rs`)**: Added LED controller (`0x4000_F000`, IRQ 39, FIFO + single/loop DMA, 1/2/4/8 channels) and LCD segment controller (`0x4000_6000`, 1/2–1/4 duty, SEG0..27 × COM0..3).
+- **Physical TouchKey Capacitive Sensing (`peripherals/adc.rs`)**: Replaced the TouchKey stub with a charge-transfer capacitance model (`touch_base_pf`, `touch_delta_pf`, `nfc_energy_mv`, active shielding, and TKEY DMA).
+- **RISC-V Debug Module & GDB RSP Server (`debug.rs`, `ch585-cli`)**: Added `DebugModule`, `DebugSession`, GDB Remote Serial Protocol (`serve_gdb_tcp` / `serve_gdb_listener`), and `--gdb <host:port>` CLI flag.
+- **`MultiChipCluster` SPI Bridge & Parallel Execution (`cluster.rs`, `ext.rs`)**: Added `SpiWire` (`connect_spi` / `connect_spi_duplex`), `Send` bounds on `ExternalDevice` and callbacks, and `MultiChipCluster::run_us_parallel()` using `std::thread::scope` per quantum.
+
 ## [0.2.1] — 2026-11-29
 
 ### Changed

@@ -75,7 +75,7 @@ ITEMS = [
     ("BLE gap/gatt/TMOS symbol bridge", "verified"),
     ("BLE central connect/GATT/notify", "verified"),
     ("DataFlash SNV bonding (CH58BOND)", "verified"),
-    ("MultiChipCluster GPIO/UART wires", "verified"),
+    ("MultiChipCluster parallel & buses", "verified"),
     ("Timed stimuli --at & --scenario JSON", "verified"),
     ("IEEE 1364 VCD export (--vcd)", "verified"),
     ("ELF symbol/ISR/stack profiler", "verified"),
@@ -85,7 +85,7 @@ ITEMS = [
     ("SWD/DM & GDB RSP debug server", "verified"),
     ("ch585-wasm ABI v2 cdylib target", "verified"),
     ("QFN48 & logic analyzer web UI", "verified"),
-    ("74 workspace tests (0 failed)", "verified"),
+    ("78 workspace tests (0 failed)", "verified"),
     ("Zero-warning rustdoc & CI workflow", "verified"),
     # --- Bridged / Pre-silicon (16) ---
     ("WCH CH585M silicon parity", "partial"),

@@ -2501,16 +2501,24 @@ impl Ch585Machine {
 
     pub fn on_pin_change(
         &mut self,
-        cb: impl FnMut(PinChangeEvent, &mut PinContext<'_>) + 'static,
+        cb: impl FnMut(PinChangeEvent, &mut PinContext<'_>) + Send + 'static,
     ) -> usize {
         self.ext.on_pin_change(cb)
     }
 
-    pub fn schedule_at_ns(&mut self, time_ns: u64, cb: impl FnOnce(&mut PinContext<'_>) + 'static) {
+    pub fn schedule_at_ns(
+        &mut self,
+        time_ns: u64,
+        cb: impl FnOnce(&mut PinContext<'_>) + Send + 'static,
+    ) {
         self.ext.schedule_at_ns_cb(time_ns, cb);
     }
 
-    pub fn schedule_after_us(&mut self, delay_us: u64, cb: impl FnOnce(&mut PinContext<'_>) + 'static) {
+    pub fn schedule_after_us(
+        &mut self,
+        delay_us: u64,
+        cb: impl FnOnce(&mut PinContext<'_>) + Send + 'static,
+    ) {
         let target = self.bus.total_time_ns.saturating_add(delay_us.saturating_mul(1_000));
         self.ext.schedule_at_ns_cb(target, cb);
     }

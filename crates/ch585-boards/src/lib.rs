@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ch585_core::ext::{ExternalDevice, PinChangeEvent, PinContext, PinWatchMask};
 use ch585_core::peripherals::adc::{Adc, AdcWaveform};
@@ -390,20 +389,20 @@ pub struct MacropadV2State {
 #[derive(Clone)]
 pub struct MacropadV2Handle {
     device_id: usize,
-    state: Rc<RefCell<MacropadV2State>>,
+    state: Arc<Mutex<MacropadV2State>>,
 }
 
 impl MacropadV2Handle {
-    pub fn state(&self) -> std::cell::Ref<'_, MacropadV2State> {
-        self.state.borrow()
+    pub fn state(&self) -> MutexGuard<'_, MacropadV2State> {
+        self.state.lock().unwrap()
     }
 
-    pub fn state_mut(&self) -> std::cell::RefMut<'_, MacropadV2State> {
-        self.state.borrow_mut()
+    pub fn state_mut(&self) -> MutexGuard<'_, MacropadV2State> {
+        self.state.lock().unwrap()
     }
 
     pub fn sync(&self, mach: &mut Ch585Machine) {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.state.lock().unwrap();
         let time_ns = mach.bus.total_time_ns;
 
         let en_high = read_gpio_pin(&mach.bus.gpio, st.ratiometric.en_pin);
@@ -439,7 +438,7 @@ impl MacropadV2Handle {
 
     pub fn set_battery_mv(&self, mach: &mut Ch585Machine, mv: i32) {
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.battery.enabled = true;
             st.battery.set_mv(mv);
             st.battery.apply(&mut mach.bus.adc);
@@ -449,7 +448,7 @@ impl MacropadV2Handle {
 
     pub fn set_supply_mv(&self, mach: &mut Ch585Machine, mv: i32) {
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.ratiometric.set_supply_mv(mv);
             let en_high = read_gpio_pin(&mach.bus.gpio, st.ratiometric.en_pin);
             st.ratiometric.apply(en_high, &mut mach.bus.adc);
@@ -459,7 +458,7 @@ impl MacropadV2Handle {
 
     pub fn set_adc_channel_mv(&self, mach: &mut Ch585Machine, ch: usize, mv: i32) {
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             if ch < 14 {
                 mach.bus.adc.channels[ch] = AdcWaveform::Dc(mv);
                 if st.ratiometric.enabled {
@@ -475,7 +474,7 @@ impl MacropadV2Handle {
 
     pub fn set_shift165_bits(&self, mach: &mut Ch585Machine, bits: u16) {
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.shift165.input_bits = bits;
             if st.shift165.enabled {
                 let latch = read_gpio_pin(&mach.bus.gpio, st.shift165.latch_pin);
@@ -494,7 +493,7 @@ impl MacropadV2Handle {
         }
         let mut schedule_delay = None;
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.encoder.pending_steps = st.encoder.pending_steps.saturating_add(steps);
             if st.encoder.enabled && !st.encoder.timer_armed {
                 st.encoder.timer_armed = true;
@@ -509,12 +508,12 @@ impl MacropadV2Handle {
 }
 
 struct MacropadDevice {
-    state: Rc<RefCell<MacropadV2State>>,
+    state: Arc<Mutex<MacropadV2State>>,
 }
 
 impl MacropadDevice {
     fn sync_rail(&self, ctx: &mut PinContext<'_>) {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.state.lock().unwrap();
         let en_high = ctx.read_pin(st.ratiometric.en_pin.port, st.ratiometric.en_pin.idx);
         st.ratiometric.invalidate();
         let rail_mv = if en_high { st.ratiometric.vcc_analog_mv } else { 0 };
@@ -532,7 +531,7 @@ impl MacropadDevice {
     }
 
     fn sync_battery(&self, ctx: &mut PinContext<'_>) {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.state.lock().unwrap();
         if st.battery.enabled {
             let pin_mv = st.battery.pin_mv();
             let mv = st.battery.mv;
@@ -546,7 +545,7 @@ impl MacropadDevice {
     fn sync_charger(&self, ctx: &mut PinContext<'_>) {
         let mut need_blink = false;
         {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             if !st.charger.enabled {
                 return;
             }
@@ -566,7 +565,7 @@ impl MacropadDevice {
     }
 
     fn sync_shift165(&self, ctx: &mut PinContext<'_>) {
-        let mut st = self.state.borrow_mut();
+        let mut st = self.state.lock().unwrap();
         if !st.shift165.enabled {
             return;
         }
@@ -580,7 +579,7 @@ impl MacropadDevice {
 
 impl ExternalDevice for MacropadDevice {
     fn watched_pins(&self) -> PinWatchMask {
-        let st = self.state.borrow();
+        let st = self.state.lock().unwrap();
         PinWatchMask::NONE
             .with_pin(st.ratiometric.en_pin.port, st.ratiometric.en_pin.idx)
             .with_pin(st.shift165.latch_pin.port, st.shift165.latch_pin.idx)
@@ -595,7 +594,7 @@ impl ExternalDevice for MacropadDevice {
         ctx.set_pin_pull('B', 0, ExtPull::PullUp);
 
         let pending_enc = {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.encoder.timer_armed = false;
             st.charger.blink_scheduled = false;
             if st.encoder.enabled {
@@ -624,7 +623,7 @@ impl ExternalDevice for MacropadDevice {
 
     fn on_pin_change(&mut self, ev: PinChangeEvent, ctx: &mut PinContext<'_>) {
         let (is_en, is_165, is_chg, is_ws) = {
-            let st = self.state.borrow();
+            let st = self.state.lock().unwrap();
             (
                 st.ratiometric.en_pin.matches(&ev),
                 st.shift165.latch_pin.matches(&ev) || st.shift165.clk_pin.matches(&ev),
@@ -642,7 +641,7 @@ impl ExternalDevice for MacropadDevice {
             self.sync_charger(ctx);
         }
         if is_ws {
-            let mut st = self.state.borrow_mut();
+            let mut st = self.state.lock().unwrap();
             st.ws2812.on_edge(ev.level, ev.time_ns, ctx);
         }
     }
@@ -652,7 +651,7 @@ impl ExternalDevice for MacropadDevice {
             TOKEN_ENCODER => {
                 let mut reschedule = None;
                 {
-                    let mut st = self.state.borrow_mut();
+                    let mut st = self.state.lock().unwrap();
                     st.encoder.timer_armed = false;
                     if st.encoder.enabled && st.encoder.advance_one() {
                         let (a, b) = st.encoder.current_levels();
@@ -669,12 +668,12 @@ impl ExternalDevice for MacropadDevice {
                 }
             }
             TOKEN_WS_LATCH => {
-                let mut st = self.state.borrow_mut();
+                let mut st = self.state.lock().unwrap();
                 st.ws2812.on_latch_timer(ctx.time_ns());
             }
             TOKEN_CHARGER_BLINK => {
                 {
-                    let mut st = self.state.borrow_mut();
+                    let mut st = self.state.lock().unwrap();
                     st.charger.blink_scheduled = false;
                 }
                 self.sync_charger(ctx);
@@ -705,9 +704,9 @@ impl MacropadV2Board {
         st.charger.enabled = true;
         st.charger.en_active_low = true;
 
-        let shared = Rc::new(RefCell::new(st));
+        let shared = Arc::new(Mutex::new(st));
         let dev = MacropadDevice {
-            state: Rc::clone(&shared),
+            state: Arc::clone(&shared),
         };
         let device_id = mach.attach_device(Box::new(dev));
         MacropadV2Handle {

@@ -30,7 +30,7 @@ pub mod prelude {
     pub use crate::calibration::{
         AdcCalibrationModel, AdcChannelGainCal, AdcSettlingModel, CalibrationConfig, TimingModel,
     };
-    pub use crate::cluster::{GpioPinRef, GpioWire, I2cBus, MultiChipCluster, UartWire};
+    pub use crate::cluster::{GpioPinRef, GpioWire, I2cBus, MultiChipCluster, SpiWire, UartWire};
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
     pub use crate::debug::{DebugModule, DebugSession, StopReason};
     pub use crate::elf::{ElfError, ElfImage, ElfSymbol};

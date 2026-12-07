@@ -1,6 +1,5 @@
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use ch585_core::ext::{
@@ -164,7 +163,7 @@ struct Sr74hc165Dev {
     shift_reg: u16,
     prev_clk: bool,
     edges: Vec<(u64, u8, bool)>,
-    shared_edges: Option<Rc<RefCell<Vec<(u64, u8, bool)>>>>,
+    shared_edges: Option<Arc<Mutex<Vec<(u64, u8, bool)>>>>,
 }
 
 impl Sr74hc165Dev {
@@ -210,7 +209,7 @@ impl ExternalDevice for Sr74hc165Dev {
             let item = (ev.time_ns, ev.idx, ev.level);
             self.edges.push(item);
             if let Some(shared) = &self.shared_edges {
-                shared.borrow_mut().push(item);
+                shared.lock().unwrap().push(item);
             }
             self.update(ctx);
         }
@@ -270,14 +269,14 @@ fn test_short_back_to_back_gpio_pulses_74hc165_parity() {
     let val_fast_scoped = read_sram_u32(&m_fast_scoped, 0x2000_0100);
 
     // Path C: attached device + `run_us`
-    let shared_edges = Rc::new(RefCell::new(Vec::new()));
+    let shared_edges = Arc::new(Mutex::new(Vec::new()));
     let mut m_fast_att = setup_mach();
     let mut dev_att = Sr74hc165Dev::new(0xA55A);
-    dev_att.shared_edges = Some(Rc::clone(&shared_edges));
+    dev_att.shared_edges = Some(Arc::clone(&shared_edges));
     m_fast_att.attach_device(Box::new(dev_att));
     m_fast_att.run_us(50);
     let val_fast_att = read_sram_u32(&m_fast_att, 0x2000_0100);
-    let att_edges = shared_edges.borrow().clone();
+    let att_edges = shared_edges.lock().unwrap().clone();
 
     assert_eq!(val_step, 0xA55A);
     assert_eq!(val_fast_scoped, 0xA55A);
@@ -298,7 +297,7 @@ fn test_short_back_to_back_gpio_pulses_74hc165_parity() {
 #[derive(Default, Clone)]
 struct PwmEdgeRecorder {
     edges: Vec<(u64, u8, bool, bool)>,
-    shared: Option<Rc<RefCell<Vec<(u64, u8, bool, bool)>>>>,
+    shared: Option<Arc<Mutex<Vec<(u64, u8, bool, bool)>>>>,
 }
 
 impl ExternalDevice for PwmEdgeRecorder {
@@ -311,7 +310,7 @@ impl ExternalDevice for PwmEdgeRecorder {
             let item = (ev.time_ns, ev.idx, ev.level, ev.is_output);
             self.edges.push(item);
             if let Some(shared) = &self.shared {
-                shared.borrow_mut().push(item);
+                shared.lock().unwrap().push(item);
             }
         }
     }
@@ -419,13 +418,13 @@ fn test_short_peripheral_pwm_edges_tmr1_and_pwmx_parity() {
     m_scoped.run_us_with(110, &mut rec_scoped);
 
     // Path C: attached device + `run_us`
-    let shared = Rc::new(RefCell::new(Vec::new()));
+    let shared = Arc::new(Mutex::new(Vec::new()));
     let mut m_att = setup_mach();
     let mut rec_att = PwmEdgeRecorder::default();
-    rec_att.shared = Some(Rc::clone(&shared));
+    rec_att.shared = Some(Arc::clone(&shared));
     m_att.attach_device(Box::new(rec_att));
     m_att.run_us(110);
-    let edges_att = shared.borrow().clone();
+    let edges_att = shared.lock().unwrap().clone();
 
     let pb10_edges: Vec<_> = rec_step
         .edges
@@ -470,7 +469,7 @@ struct LazyInputSyncState {
 }
 
 struct LazyInputSyncDev {
-    shared: Rc<RefCell<LazyInputSyncState>>,
+    shared: Arc<Mutex<LazyInputSyncState>>,
 }
 
 impl ExternalDevice for LazyInputSyncDev {
@@ -483,7 +482,7 @@ impl ExternalDevice for LazyInputSyncDev {
     }
 
     fn on_before_input_read(&mut self, kind: InputReadKind, ctx: &mut PinContext<'_>) {
-        let mut st = self.shared.borrow_mut();
+        let mut st = self.shared.lock().unwrap();
         match kind {
             InputReadKind::GpioA => {
                 let high = (st.pa_calls % 2) == 0;
@@ -585,11 +584,11 @@ fn test_pre_read_input_sync_gpio_and_adc_dma_parity() {
     };
 
     // Path A: step_with
-    let st_step = Rc::new(RefCell::new(LazyInputSyncState::default()));
+    let st_step = Arc::new(Mutex::new(LazyInputSyncState::default()));
     let mut m_step = setup_mach();
     {
         let mut dev = LazyInputSyncDev {
-            shared: Rc::clone(&st_step),
+            shared: Arc::clone(&st_step),
         };
         while read_sram_u32(&m_step, 0x2000_0114) == 0 && m_step.bus.total_cycles < 2_000 {
             m_step.step_with(&mut dev);
@@ -597,20 +596,20 @@ fn test_pre_read_input_sync_gpio_and_adc_dma_parity() {
     }
 
     // Path B: run_us_with
-    let st_scoped = Rc::new(RefCell::new(LazyInputSyncState::default()));
+    let st_scoped = Arc::new(Mutex::new(LazyInputSyncState::default()));
     let mut m_scoped = setup_mach();
     {
         let mut dev = LazyInputSyncDev {
-            shared: Rc::clone(&st_scoped),
+            shared: Arc::clone(&st_scoped),
         };
         m_scoped.run_us_with(50, &mut dev);
     }
 
     // Path C: attach_device + run_us
-    let st_att = Rc::new(RefCell::new(LazyInputSyncState::default()));
+    let st_att = Arc::new(Mutex::new(LazyInputSyncState::default()));
     let mut m_att = setup_mach();
     m_att.attach_device(Box::new(LazyInputSyncDev {
-        shared: Rc::clone(&st_att),
+        shared: Arc::clone(&st_att),
     }));
     m_att.run_us(50);
 

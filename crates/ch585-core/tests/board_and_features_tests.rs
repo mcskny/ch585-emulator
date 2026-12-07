@@ -1,5 +1,4 @@
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use ch585_core::ext::{ExternalDevice, PinAnalogModel, PinChangeEvent, PinContext};
 use ch585_core::peripherals::adc::AdcWaveform;
@@ -227,12 +226,12 @@ fn test_low_power_sleep_mode_wakeup_and_current_estimation() {
 #[test]
 fn test_ext_pin_change_callback_and_bitbang_response() {
     let mut mach = Ch585Machine::new();
-    let log: Rc<RefCell<Vec<PinChangeEvent>>> = Rc::new(RefCell::new(Vec::new()));
-    let log_cb = Rc::clone(&log);
+    let log: Arc<Mutex<Vec<PinChangeEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_cb = Arc::clone(&log);
 
     mach.on_pin_change(move |ev, ctx| {
         if ev.port == 'B' && ev.idx == 6 {
-            log_cb.borrow_mut().push(ev);
+            log_cb.lock().unwrap().push(ev);
             // Invert PB6 onto PB3 immediately inside callback (simulating external logic/shift reg)
             ctx.set_pin_drive(
                 'B',
@@ -253,7 +252,7 @@ fn test_ext_pin_change_callback_and_bitbang_response() {
     mach.bus.step_peripherals(5);
     mach.poll_ext();
 
-    let events = log.borrow();
+    let events = log.lock().unwrap();
     assert_eq!(events.len(), 1);
     let ev = events[0];
     assert_eq!(ev.port, 'B');
@@ -275,7 +274,7 @@ fn test_ext_pin_change_callback_and_bitbang_response() {
 #[test]
 fn test_ext_timer_callback_and_rescheduling() {
     struct PulseTrainDev {
-        toggles: Rc<RefCell<Vec<u64>>>,
+        toggles: Arc<Mutex<Vec<u64>>>,
         state: bool,
     }
     impl ExternalDevice for PulseTrainDev {
@@ -285,7 +284,7 @@ fn test_ext_timer_callback_and_rescheduling() {
         fn on_timer(&mut self, token: u64, ctx: &mut PinContext<'_>) {
             if token == 1 {
                 self.state = !self.state;
-                self.toggles.borrow_mut().push(ctx.time_ns());
+                self.toggles.lock().unwrap().push(ctx.time_ns());
                 ctx.set_pin_drive(
                     'A',
                     0,
@@ -295,7 +294,7 @@ fn test_ext_timer_callback_and_rescheduling() {
                         ExtPinDrive::Low
                     },
                 );
-                if self.toggles.borrow().len() < 3 {
+                if self.toggles.lock().unwrap().len() < 3 {
                     ctx.schedule_after_us(100, 1);
                 }
             }
@@ -305,16 +304,16 @@ fn test_ext_timer_callback_and_rescheduling() {
     let mut mach = Ch585Machine::new();
     // Put `j .` in flash and run at 62.4MHz
     mach.bus.flash[0..4].copy_from_slice(&0x0000_006Fu32.to_le_bytes());
-    let toggles = Rc::new(RefCell::new(Vec::new()));
+    let toggles = Arc::new(Mutex::new(Vec::new()));
     mach.attach_device(Box::new(PulseTrainDev {
-        toggles: Rc::clone(&toggles),
+        toggles: Arc::clone(&toggles),
         state: false,
     }));
 
     assert_eq!(mach.next_ext_event_ns(), Some(100_000));
     mach.run_us(350);
 
-    let fired = toggles.borrow();
+    let fired = toggles.lock().unwrap();
     assert_eq!(fired.len(), 3);
     assert_eq!(*fired, vec![100_000, 200_000, 300_000]);
     assert_ne!(mach.bus.gpio.effective_pa_pin() & 1, 0);

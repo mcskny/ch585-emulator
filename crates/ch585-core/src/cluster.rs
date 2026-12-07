@@ -38,6 +38,15 @@ pub struct UartWire {
     pub tx_cursor: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpiWire {
+    pub src_chip: usize,
+    pub src_spi: usize,
+    pub dst_chip: usize,
+    pub dst_spi: usize,
+    pub tx_cursor: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct I2cBus {
     pub chips: Vec<usize>,
@@ -54,13 +63,14 @@ enum OwnDrive {
     HighZ,
 }
 
-/// Synchronized multi-chip cluster sharing a nanosecond clock, GPIO/UART/I2C buses, and a 2.4 GHz RF ether.
+/// Synchronized multi-chip cluster sharing a nanosecond clock, GPIO/UART/SPI/I2C buses, and a 2.4 GHz RF ether.
 pub struct MultiChipCluster {
     pub chips: Vec<Ch585Machine>,
     pub names: Vec<String>,
     pub rf_medium: RfMedium,
     pub gpio_wires: Vec<GpioWire>,
     pub uart_wires: Vec<UartWire>,
+    pub spi_wires: Vec<SpiWire>,
     pub i2c_buses: Vec<I2cBus>,
     pub sim_time_ns: u64,
     pub quantum_us: u64,
@@ -84,6 +94,7 @@ impl MultiChipCluster {
             rf_medium: RfMedium::new(rf_cfg),
             gpio_wires: Vec::new(),
             uart_wires: Vec::new(),
+            spi_wires: Vec::new(),
             i2c_buses: Vec::new(),
             sim_time_ns: 0,
             quantum_us: 50,
@@ -148,6 +159,33 @@ impl MultiChipCluster {
     ) {
         self.connect_uart(chip_a, uart_a, chip_b, uart_b);
         self.connect_uart(chip_b, uart_b, chip_a, uart_a);
+    }
+
+    pub fn connect_spi(
+        &mut self,
+        src_chip: usize,
+        src_spi: usize,
+        dst_chip: usize,
+        dst_spi: usize,
+    ) {
+        self.spi_wires.push(SpiWire {
+            src_chip,
+            src_spi,
+            dst_chip,
+            dst_spi,
+            tx_cursor: 0,
+        });
+    }
+
+    pub fn connect_spi_duplex(
+        &mut self,
+        chip_a: usize,
+        spi_a: usize,
+        chip_b: usize,
+        spi_b: usize,
+    ) {
+        self.connect_spi(chip_a, spi_a, chip_b, spi_b);
+        self.connect_spi(chip_b, spi_b, chip_a, spi_a);
     }
 
     pub fn connect_i2c(&mut self, chip_a: usize, chip_b: usize) {
@@ -327,6 +365,42 @@ impl MultiChipCluster {
         }
     }
 
+    /// Propagate SPI bytes from each wired `tx_log` into the peer `rx_feed`.
+    pub fn sync_spi_wires(&mut self) {
+        if self.spi_wires.is_empty() {
+            return;
+        }
+        for wire in &mut self.spi_wires {
+            if wire.src_chip >= self.chips.len()
+                || wire.dst_chip >= self.chips.len()
+                || wire.src_chip == wire.dst_chip
+                || wire.src_spi >= 2
+                || wire.dst_spi >= 2
+            {
+                continue;
+            }
+            if !self.chips[wire.src_chip].bus.powered {
+                wire.tx_cursor = 0;
+                continue;
+            }
+            let tx_len = self.chips[wire.src_chip].bus.spis[wire.src_spi].tx_log.len();
+            if tx_len < wire.tx_cursor {
+                wire.tx_cursor = tx_len;
+            }
+            if wire.tx_cursor >= tx_len || !self.chips[wire.dst_chip].bus.powered {
+                continue;
+            }
+            let take = tx_len - wire.tx_cursor;
+            let bytes = self.chips[wire.src_chip].bus.spis[wire.src_spi].tx_log
+                [wire.tx_cursor..wire.tx_cursor + take]
+                .to_vec();
+            wire.tx_cursor += take;
+            self.chips[wire.dst_chip].bus.spis[wire.dst_spi]
+                .rx_feed
+                .extend(bytes);
+        }
+    }
+
     /// Propagate I2C master/slave transactions across shared chip-to-chip `I2cBus` segments.
     pub fn sync_i2c_buses(&mut self) {
         if self.i2c_buses.is_empty() {
@@ -455,11 +529,63 @@ impl MultiChipCluster {
             self.sim_time_ns = next_ns;
             self.sync_gpio_wires();
             self.sync_uart_wires();
+            self.sync_spi_wires();
             self.sync_i2c_buses();
             self.rf_medium.step(self.sim_time_ns, &mut self.chips);
             for chip in &mut self.chips {
                 if chip.dispatch_pending_ble_callback() {
                     // Enter immediately so the next quantum starts executing inside the callback
+                }
+            }
+        }
+    }
+
+    /// Advance all chips in parallel across host CPU threads per quantum, with deterministic bus sync barriers.
+    pub fn run_us_parallel(&mut self, total_us: u64) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.run_us(total_us);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if total_us == 0 || self.chips.is_empty() {
+                return;
+            }
+            if self.chips.len() == 1 {
+                self.run_us(total_us);
+                return;
+            }
+            let end_ns = self.sim_time_ns.saturating_add(total_us.saturating_mul(1_000));
+            let quantum_ns = self.quantum_us.max(1).saturating_mul(1_000);
+            let n_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(self.chips.len())
+                .max(1);
+            let chunk_sz = self.chips.len().div_ceil(n_threads);
+
+            while self.sim_time_ns < end_ns {
+                let next_ns = self.sim_time_ns.saturating_add(quantum_ns).min(end_ns);
+                std::thread::scope(|scope| {
+                    for chunk in self.chips.chunks_mut(chunk_sz) {
+                        scope.spawn(move || {
+                            for chip in chunk {
+                                if chip.bus.total_time_ns < next_ns {
+                                    let delta_us = (next_ns - chip.bus.total_time_ns).div_ceil(1_000);
+                                    chip.run_us(delta_us);
+                                }
+                            }
+                        });
+                    }
+                });
+                self.sim_time_ns = next_ns;
+                self.sync_gpio_wires();
+                self.sync_uart_wires();
+                self.sync_spi_wires();
+                self.sync_i2c_buses();
+                self.rf_medium.step(self.sim_time_ns, &mut self.chips);
+                for chip in &mut self.chips {
+                    let _ = chip.dispatch_pending_ble_callback();
                 }
             }
         }

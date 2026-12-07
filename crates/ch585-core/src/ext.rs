@@ -187,7 +187,7 @@ pub struct PinChangeEvent {
 
 enum TimerAction {
     Device { id: usize, token: u64 },
-    Callback(Box<dyn FnOnce(&mut PinContext<'_>)>),
+    Callback(Box<dyn FnOnce(&mut PinContext<'_>) + Send>),
 }
 
 struct ScheduledTimer {
@@ -415,7 +415,7 @@ impl<'a> PinContext<'a> {
     }
 }
 
-pub trait ExternalDevice {
+pub trait ExternalDevice: Send {
     fn watched_pins(&self) -> PinWatchMask {
         PinWatchMask::ALL
     }
@@ -432,7 +432,7 @@ pub trait ExternalDevice {
     fn on_time_reached(&mut self, _ctx: &mut PinContext<'_>) {}
 }
 
-type PinListener = Box<dyn FnMut(PinChangeEvent, &mut PinContext<'_>)>;
+type PinListener = Box<dyn FnMut(PinChangeEvent, &mut PinContext<'_>) + Send>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct GpioSnap {
@@ -653,7 +653,7 @@ impl ExtHost {
 
     pub fn on_pin_change(
         &mut self,
-        cb: impl FnMut(PinChangeEvent, &mut PinContext<'_>) + 'static,
+        cb: impl FnMut(PinChangeEvent, &mut PinContext<'_>) + Send + 'static,
     ) -> usize {
         let id = self.pin_listeners.len();
         self.pin_listeners.push(Some(Box::new(cb)));
@@ -663,7 +663,7 @@ impl ExtHost {
     pub fn schedule_at_ns_cb(
         &mut self,
         time_ns: u64,
-        cb: impl FnOnce(&mut PinContext<'_>) + 'static,
+        cb: impl FnOnce(&mut PinContext<'_>) + Send + 'static,
     ) {
         self.timers.push(time_ns, TimerAction::Callback(Box::new(cb)));
     }
