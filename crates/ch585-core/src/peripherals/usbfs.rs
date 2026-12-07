@@ -121,7 +121,7 @@ pub struct UsbFs {
     pub enumerated: bool,
     pub suspended: bool,
     pub remote_wakeup_count: u32,
-    bus_reset_sent: bool,
+    pub bus_reset_sent: bool,
     attach_delay: u32,
     ctrl_cooldown: u32,
     req_queue: VecDeque<FsControlRequest>,
@@ -135,6 +135,8 @@ pub struct UsbFs {
     pub in_packets: Vec<UsbPacketLog>,
     pub out_queues: [VecDeque<Vec<u8>>; 8],
     sof_acc: u32,
+    iso_due_tx: u8,
+    iso_due_rx: u8,
     pub frame_no: u16,
     pub dma_active_step: bool,
     pub last_xfer_ep: u8,
@@ -182,6 +184,8 @@ impl UsbFs {
             in_packets: Vec::new(),
             out_queues: std::array::from_fn(|_| VecDeque::new()),
             sof_acc: 0,
+            iso_due_tx: 0,
+            iso_due_rx: 0,
             frame_no: 0,
             dma_active_step: false,
             last_xfer_ep: 0,
@@ -202,6 +206,8 @@ impl UsbFs {
         self.bus_reset_sent = false;
         self.attach_delay = 2000;
         self.ctrl_cooldown = 0;
+        self.iso_due_tx = 0;
+        self.iso_due_rx = 0;
         self.req_queue.clear();
         self.active_req = None;
         self.device_desc.clear();
@@ -399,15 +405,36 @@ impl UsbFs {
 
         if self.enumerated {
             for ep in 1..8usize {
-                if self.ep_tx_enabled(ep) && (self.ep_ctrl[ep] & MASK_UEP_T_RES) == UEP_T_RES_ACK {
+                let t_res = self.ep_ctrl[ep] & MASK_UEP_T_RES;
+                let t_iso = t_res == UEP_T_RES_TOUT && (self.iso_due_tx & (1 << ep)) != 0;
+                if self.ep_tx_enabled(ep) && (t_res == UEP_T_RES_ACK || t_iso) {
                     return true;
                 }
+                let r_res = self.ep_ctrl[ep] & MASK_UEP_R_RES;
+                let r_iso = r_res == UEP_R_RES_TOUT && (self.iso_due_rx & (1 << ep)) != 0;
                 if self.ep_rx_enabled(ep)
-                    && (self.ep_ctrl[ep] & MASK_UEP_R_RES) == UEP_R_RES_ACK
+                    && (r_res == UEP_R_RES_ACK || r_iso)
                     && !self.out_queues[ep].is_empty()
                 {
                     return true;
                 }
+            }
+        }
+        false
+    }
+
+    fn has_armed_iso(&self) -> bool {
+        if !self.enumerated {
+            return false;
+        }
+        for ep in 1..8usize {
+            let t_armed = self.ep_tx_enabled(ep)
+                && (self.ep_ctrl[ep] & MASK_UEP_T_RES) == UEP_T_RES_TOUT;
+            let r_armed = self.ep_rx_enabled(ep)
+                && (self.ep_ctrl[ep] & MASK_UEP_R_RES) == UEP_R_RES_TOUT
+                && !self.out_queues[ep].is_empty();
+            if t_armed || r_armed {
+                return true;
             }
         }
         false
@@ -437,13 +464,19 @@ impl UsbFs {
         if self.suspended {
             return None;
         }
+        let mut best: Option<u32> = None;
         if !self.bus_reset_sent {
-            Some(self.attach_delay.max(1))
-        } else if !self.transfer_blocked() && self.has_ready_transfer() {
-            Some(self.ctrl_cooldown.max(1))
+            best = Some(self.attach_delay.max(1));
         } else {
-            None
+            if !self.transfer_blocked() && self.has_ready_transfer() {
+                best = Some(self.ctrl_cooldown.max(1));
+            }
+            if !self.transfer_blocked() && self.has_armed_iso() {
+                let sof_c = FS_SOF_CYCLES.saturating_sub(self.sof_acc).max(1);
+                best = Some(best.map_or(sof_c, |b| b.min(sof_c)));
+            }
         }
+        best
     }
 
     pub fn advance_idle_cycles(&mut self, cycles: u64, pfic: &mut Pfic) {
@@ -667,6 +700,21 @@ impl UsbFs {
         if self.sof_acc >= FS_SOF_CYCLES {
             self.sof_acc -= FS_SOF_CYCLES;
             self.frame_no = self.frame_no.wrapping_add(1);
+            if self.enumerated {
+                for ep in 1..8usize {
+                    if self.ep_tx_enabled(ep)
+                        && (self.ep_ctrl[ep] & MASK_UEP_T_RES) == UEP_T_RES_TOUT
+                    {
+                        self.iso_due_tx |= 1 << ep;
+                    }
+                    if self.ep_rx_enabled(ep)
+                        && (self.ep_ctrl[ep] & MASK_UEP_R_RES) == UEP_R_RES_TOUT
+                        && !self.out_queues[ep].is_empty()
+                    {
+                        self.iso_due_rx |= 1 << ep;
+                    }
+                }
+            }
         }
 
         if !self.bus_reset_sent {
@@ -844,8 +892,12 @@ impl UsbFs {
 
         if self.enumerated {
             for ep in 1..8usize {
-                if self.ep_tx_enabled(ep) && (self.ep_ctrl[ep] & MASK_UEP_T_RES) == UEP_T_RES_ACK
-                {
+                let t_res = self.ep_ctrl[ep] & MASK_UEP_T_RES;
+                let t_iso = t_res == UEP_T_RES_TOUT && (self.iso_due_tx & (1 << ep)) != 0;
+                if self.ep_tx_enabled(ep) && (t_res == UEP_T_RES_ACK || t_iso) {
+                    if t_iso {
+                        self.iso_due_tx &= !(1 << ep);
+                    }
                     let len = (self.ep_t_len[ep] as usize).min(64);
                     let dma = self.ep_tx_dma_addr(ep);
                     let data = if dma + len <= sram.len() {
@@ -860,20 +912,24 @@ impl UsbFs {
                     });
                     self.dma_active_step = true;
                     self.last_xfer_ep = ep as u8;
-                    if (self.ep_ctrl[ep] & RB_UEP_AUTO_TOG) != 0 {
+                    if !t_iso && (self.ep_ctrl[ep] & RB_UEP_AUTO_TOG) != 0 {
                         self.ep_ctrl[ep] ^= RB_UEP_T_TOG;
                     }
                     self.int_st = UIS_TOKEN_IN | RB_UIS_TOG_OK | (ep as u8);
                     self.int_fg |= RB_UIF_TRANSFER | RB_U_TOG_OK;
-                    self.ctrl_cooldown = 150;
+                    self.ctrl_cooldown = if t_iso { 0 } else { 150 };
                     self.irq_dirty = true;
                     self.sync_irq(pfic);
                     return;
                 }
 
-                if self.ep_rx_enabled(ep) && (self.ep_ctrl[ep] & MASK_UEP_R_RES) == UEP_R_RES_ACK
-                {
+                let r_res = self.ep_ctrl[ep] & MASK_UEP_R_RES;
+                let r_iso = r_res == UEP_R_RES_TOUT && (self.iso_due_rx & (1 << ep)) != 0;
+                if self.ep_rx_enabled(ep) && (r_res == UEP_R_RES_ACK || r_iso) {
                     if let Some(pkt) = self.out_queues[ep].pop_front() {
+                        if r_iso {
+                            self.iso_due_rx &= !(1 << ep);
+                        }
                         let len = pkt.len().min(64);
                         let dma = self.ep_rx_dma_addr(ep);
                         if dma + len <= sram.len() {
@@ -887,12 +943,12 @@ impl UsbFs {
                         });
                         self.dma_active_step = true;
                         self.last_xfer_ep = ep as u8;
-                        if (self.ep_ctrl[ep] & RB_UEP_AUTO_TOG) != 0 {
+                        if !r_iso && (self.ep_ctrl[ep] & RB_UEP_AUTO_TOG) != 0 {
                             self.ep_ctrl[ep] ^= RB_UEP_R_TOG;
                         }
                         self.int_st = UIS_TOKEN_OUT | RB_UIS_TOG_OK | (ep as u8);
                         self.int_fg |= RB_UIF_TRANSFER | RB_U_TOG_OK;
-                        self.ctrl_cooldown = 150;
+                        self.ctrl_cooldown = if r_iso { 0 } else { 150 };
                         self.irq_dirty = true;
                         self.sync_irq(pfic);
                         return;

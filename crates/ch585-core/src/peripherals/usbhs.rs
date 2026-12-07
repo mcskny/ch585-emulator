@@ -87,7 +87,7 @@ pub struct UsbHs {
     pub enumerated: bool,
     pub suspended: bool,
     pub remote_wakeup_count: u32,
-    bus_reset_sent: bool,
+    pub bus_reset_sent: bool,
     attach_delay: u32,
     ctrl_cooldown: u32,
     req_queue: VecDeque<ControlRequest>,
@@ -101,6 +101,8 @@ pub struct UsbHs {
     pub in_packets: Vec<UsbPacketLog>,
     pub out_queues: [VecDeque<Vec<u8>>; 8],
     sof_acc: u32,
+    iso_due_tx: u8,
+    iso_due_rx: u8,
     pub dma_active_step: bool,
     pub last_xfer_ep: u8,
     pub in_xfer_toggle: bool,
@@ -165,6 +167,8 @@ impl UsbHs {
             in_packets: Vec::new(),
             out_queues: std::array::from_fn(|_| VecDeque::new()),
             sof_acc: 0,
+            iso_due_tx: 0,
+            iso_due_rx: 0,
             dma_active_step: false,
             last_xfer_ep: 0,
             in_xfer_toggle: false,
@@ -178,6 +182,8 @@ impl UsbHs {
         self.bus_reset_sent = false;
         self.attach_delay = 2000;
         self.ctrl_cooldown = 0;
+        self.iso_due_tx = 0;
+        self.iso_due_rx = 0;
         self.req_queue.clear();
         self.active_req = None;
         self.device_desc.clear();
@@ -285,19 +291,44 @@ impl UsbHs {
 
         if self.enumerated {
             for ep in 1..8usize {
+                let is_t_iso = (self.ep_t_iso & (1 << ep)) != 0;
                 if (self.ep_tx_en & (1 << ep)) != 0
                     && (self.ep_tx_ctrl[ep] & 0x80) == 0
                     && (self.ep_tx_ctrl[ep] & 0x03) == 0x02
+                    && (!is_t_iso || (self.iso_due_tx & (1 << ep)) != 0)
                 {
                     return true;
                 }
+                let is_r_iso = (self.ep_r_iso & (1 << ep)) != 0;
                 if (self.ep_rx_en & (1 << ep)) != 0
                     && (self.ep_rx_ctrl[ep] & 0x80) == 0
                     && (self.ep_rx_ctrl[ep] & 0x03) == 0x02
                     && !self.out_queues[ep].is_empty()
+                    && (!is_r_iso || (self.iso_due_rx & (1 << ep)) != 0)
                 {
                     return true;
                 }
+            }
+        }
+        false
+    }
+
+    fn has_armed_iso(&self) -> bool {
+        if !self.enumerated {
+            return false;
+        }
+        for ep in 1..8usize {
+            let t_armed = (self.ep_tx_en & (1 << ep)) != 0
+                && (self.ep_t_iso & (1 << ep)) != 0
+                && (self.ep_tx_ctrl[ep] & 0x80) == 0
+                && (self.ep_tx_ctrl[ep] & 0x03) == 0x02;
+            let r_armed = (self.ep_rx_en & (1 << ep)) != 0
+                && (self.ep_r_iso & (1 << ep)) != 0
+                && (self.ep_rx_ctrl[ep] & 0x80) == 0
+                && (self.ep_rx_ctrl[ep] & 0x03) == 0x02
+                && !self.out_queues[ep].is_empty();
+            if t_armed || r_armed {
+                return true;
             }
         }
         false
@@ -321,7 +352,9 @@ impl UsbHs {
             return None;
         }
         let mut best: Option<u32> = None;
-        if sof_irq_observable && (self.int_en & 0x20) != 0 && (self.int_fg & 0x20) == 0 {
+        if (sof_irq_observable && (self.int_en & 0x20) != 0 && (self.int_fg & 0x20) == 0)
+            || self.has_armed_iso()
+        {
             let sof_c = 7800u32.saturating_sub(self.sof_acc).max(1);
             best = Some(sof_c);
         }
@@ -547,6 +580,24 @@ impl UsbHs {
             if (self.int_en & 0x20) != 0 {
                 self.int_fg |= 0x20;
             }
+            if self.enumerated {
+                for ep in 1..8usize {
+                    let bit = 1u16 << ep;
+                    if (self.ep_t_iso & self.ep_tx_en & bit) != 0
+                        && (self.ep_tx_ctrl[ep] & 0x80) == 0
+                        && (self.ep_tx_ctrl[ep] & 0x03) == 0x02
+                    {
+                        self.iso_due_tx |= 1 << ep;
+                    }
+                    if (self.ep_r_iso & self.ep_rx_en & bit) != 0
+                        && (self.ep_rx_ctrl[ep] & 0x80) == 0
+                        && (self.ep_rx_ctrl[ep] & 0x03) == 0x02
+                        && !self.out_queues[ep].is_empty()
+                    {
+                        self.iso_due_rx |= 1 << ep;
+                    }
+                }
+            }
         }
 
         // Initial connect + Bus Reset sequence
@@ -716,13 +767,18 @@ impl UsbHs {
             return;
         }
 
-        // Once enumerated, poll EP1..EP7 IN & OUT endpoints
+        // Once enumerated, poll EP1..EP7 IN & OUT endpoints (non-ISO every poll; ISO on SOF tick)
         if self.enumerated {
             for ep in 1..8usize {
+                let is_t_iso = (self.ep_t_iso & (1 << ep)) != 0;
                 if (self.ep_tx_en & (1 << ep)) != 0
                     && (self.ep_tx_ctrl[ep] & 0x80) == 0
                     && (self.ep_tx_ctrl[ep] & 0x03) == 0x02
+                    && (!is_t_iso || (self.iso_due_tx & (1 << ep)) != 0)
                 {
+                    if is_t_iso {
+                        self.iso_due_tx &= !(1 << ep);
+                    }
                     let len = (self.ep_t_len[ep] as usize).min(1024);
                     let dma = (self.ep_tx_dma[ep] & 0x1FFFF) as usize;
                     let data = if dma + len <= sram.len() {
@@ -737,19 +793,26 @@ impl UsbHs {
                     });
                     self.dma_active_step = true;
                     self.last_xfer_ep = ep as u8;
-                    self.in_xfer_toggle = !self.in_xfer_toggle;
+                    if !is_t_iso {
+                        self.in_xfer_toggle = !self.in_xfer_toggle;
+                    }
                     self.ep_tx_ctrl[ep] |= 0x80; // DONE
                     self.int_st = 0x10 | (ep as u8);
-                    self.ctrl_cooldown = 200;
+                    self.ctrl_cooldown = if is_t_iso { 0 } else { 200 };
                     self.sync_irq(pfic);
                     return;
                 }
 
+                let is_r_iso = (self.ep_r_iso & (1 << ep)) != 0;
                 if (self.ep_rx_en & (1 << ep)) != 0
                     && (self.ep_rx_ctrl[ep] & 0x80) == 0
                     && (self.ep_rx_ctrl[ep] & 0x03) == 0x02
+                    && (!is_r_iso || (self.iso_due_rx & (1 << ep)) != 0)
                 {
                     if let Some(pkt) = self.out_queues[ep].pop_front() {
+                        if is_r_iso {
+                            self.iso_due_rx &= !(1 << ep);
+                        }
                         let max_l = (self.ep_max_len[ep] as usize).max(64).min(1024);
                         let len = pkt.len().min(max_l);
                         let dma = (self.ep_rx_dma[ep] & 0x1FFFF) as usize;
@@ -766,9 +829,11 @@ impl UsbHs {
                         });
                         self.dma_active_step = true;
                         self.last_xfer_ep = ep as u8;
-                        self.out_xfer_toggle = !self.out_xfer_toggle;
+                        if !is_r_iso {
+                            self.out_xfer_toggle = !self.out_xfer_toggle;
+                        }
                         self.int_st = ep as u8;
-                        self.ctrl_cooldown = 200;
+                        self.ctrl_cooldown = if is_r_iso { 0 } else { 200 };
                         self.sync_irq(pfic);
                         return;
                     }

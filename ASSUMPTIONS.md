@@ -104,3 +104,7 @@ Because no separate public CH585 Reference Manual is distributed alongside the d
 23. **Physical TouchKey Capacitive Sensing (`peripherals/adc.rs`, `tests/tkey_tests.rs`)**:
    - Models `R8_TKEY_COUNT`, `R8_TKEY_CONVERT` (`RB_TKEY_START`), `R8_TKEY_CFG` (`PWR_ON`, `CURRENT` 60%/100%, `DRV_EN`, `DMA_EN`), and `R32_TKEY_SEL` (`DRV_OUTEN` shielding) with timed conversions (`tkey_cycles_per_sample()`), TouchKey DMA (`RB_TKEY_DMA_EN`), and multi-channel TouchKey scan (`RB_ADC_SCAN_SEL == 0`).
    - Uses a constant-current charge model $V = I \cdot t_{\text{charg}} / C_{\text{eff}}$ over per-channel `touch_base_pf[ch]` (attenuated by `0.70` when active shield `DRV_EN` + `DRV_OUTEN` is active) plus `touch_delta_pf[ch]` (`set_touch_pf` / `set_touch_pressed`, `+10 pF` when pressed) rather than sub-cycle physical charge-redistribution field solving.
+
+24. **SOF-Paced USB HS & USB FS Isochronous Endpoints (`peripherals/usbhs.rs`, `peripherals/usbfs.rs`, `tests/usb_iso_tests.rs`)**:
+   - **USBHS (`R16_U2EP_T_ISO` / `R16_U2EP_R_ISO`)**: Endpoints marked isochronous (`1 << ep`) execute strictly on 125 µs microframe SOF wraps (`7800` cycles) when armed with `ACK`, without toggling data PID (`in_xfer_toggle` / `out_xfer_toggle`).
+   - **USBFS (`UEP_T_RES_TOUT` / `UEP_R_RES_TOUT`)**: Endpoints configured with `TOUT` handshake mode execute strictly on 1 ms frame SOF wraps (`62_400` cycles) without flipping `RB_UEP_T_TOG` / `RB_UEP_R_TOG`, asserting `RB_UIF_TRANSFER`.
