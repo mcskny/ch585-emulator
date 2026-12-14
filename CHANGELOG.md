@@ -11,6 +11,8 @@ All notable changes to `ch585-emulator` are documented in this file.
 - **Physical TouchKey Capacitive Sensing (`peripherals/adc.rs`)**: Replaced the TouchKey stub with a charge-transfer capacitance model (`touch_base_pf`, `touch_delta_pf`, `nfc_energy_mv`, active shielding, and TKEY DMA).
 - **RISC-V Debug Module & GDB RSP Server (`debug.rs`, `ch585-cli`)**: Added `DebugModule`, `DebugSession`, GDB Remote Serial Protocol (`serve_gdb_tcp` / `serve_gdb_listener`), hardware data watchpoints (`Z2`/`Z3`/`Z4`), and `--gdb <host:port>` CLI flag.
 - **USB 2.0 High-Speed Host Mode (`peripherals/usbhs.rs`)**: Added `U2H_*` (`0x4000_9100..=0x4000_913F`, IRQ 38) root port connect/reset/SOF state machine and DMA `PID_SETUP`/`PID_IN`/`PID_OUT` transfers via `UsbHostVirtualDev`.
+- **NFC-A ISO14443-3A Peripheral & `MultiChipCluster` NFC Link (`peripherals/nfc.rs`, `cluster.rs`)**: Added `Nfc` (`0x4000_E000..=0x4000_E3FF`, IRQ 36, gated by `RB_CLK_OFF_NFC`), `NfcTag` (`REQA`/`WUPA`/`ANTICOLLISION`/`SELECT`/`READ`/`WRITE`/`HLTA` + `iso14443a_crc`), `NfcLink` cluster energy coupling into ADC channel `0x10`, and frame exchange.
+- **`ch585-wasm` Extended Telemetry & TouchKey/NFC Exports (`ch585-wasm/src/lib.rs`)**: Added `ch585_set_touch_pf` and `ch585_nfc_set_field_mv` exports and extended `ch585_build_snapshot` JSON with `i2c`, `usbfs`, `usbhsHost`, `led`, `lcd`, `tkey`, and `nfc` status objects.
 - **`MultiChipCluster` SPI Bridge & Parallel Execution (`cluster.rs`, `ext.rs`)**: Added `SpiWire` (`connect_spi` / `connect_spi_duplex`), `Send` bounds on `ExternalDevice` and callbacks, and `MultiChipCluster::run_us_parallel()` using `std::thread::scope` per quantum.
 
 ## [0.2.1] — 2026-11-29

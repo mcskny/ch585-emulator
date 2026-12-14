@@ -54,6 +54,13 @@ pub struct I2cBus {
     pub active_slaves: Vec<usize>,
 }
 
+/// Directed 13.56 MHz NFC-A link from a PCD reader chip to a PICC target chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NfcLink {
+    pub pcd_chip: usize,
+    pub picc_chip: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OwnDrive {
     StrongHigh,
@@ -72,6 +79,7 @@ pub struct MultiChipCluster {
     pub uart_wires: Vec<UartWire>,
     pub spi_wires: Vec<SpiWire>,
     pub i2c_buses: Vec<I2cBus>,
+    pub nfc_links: Vec<NfcLink>,
     pub sim_time_ns: u64,
     pub quantum_us: u64,
 }
@@ -96,6 +104,7 @@ impl MultiChipCluster {
             uart_wires: Vec::new(),
             spi_wires: Vec::new(),
             i2c_buses: Vec::new(),
+            nfc_links: Vec::new(),
             sim_time_ns: 0,
             quantum_us: 50,
         }
@@ -206,6 +215,47 @@ impl MultiChipCluster {
                 active_master: None,
                 active_slaves: Vec::new(),
             });
+        }
+    }
+
+    pub fn connect_nfc(&mut self, pcd_chip: usize, picc_chip: usize) {
+        if pcd_chip < self.chips.len() && picc_chip < self.chips.len() && pcd_chip != picc_chip {
+            self.nfc_links.push(NfcLink {
+                pcd_chip,
+                picc_chip,
+            });
+        }
+    }
+
+    pub fn sync_nfc_links(&mut self) {
+        for link in &self.nfc_links {
+            if link.pcd_chip >= self.chips.len() || link.picc_chip >= self.chips.len() {
+                continue;
+            }
+            let pcd_powered = self.chips[link.pcd_chip].bus.powered;
+            let picc_powered = self.chips[link.picc_chip].bus.powered;
+            let field_on = pcd_powered && self.chips[link.pcd_chip].bus.nfc.field_on;
+            let energy_mv = if field_on { 1800 } else { 0 };
+            self.chips[link.picc_chip].bus.nfc.external_field_mv = energy_mv;
+            self.chips[link.picc_chip].bus.adc.nfc_energy_mv = energy_mv;
+
+            let pending_tx = self.chips[link.pcd_chip].bus.nfc.pending_cluster_tx.take();
+            if field_on && picc_powered {
+                if let Some(tx) = pending_tx {
+                    self.chips[link.pcd_chip].bus.nfc.tx_log.push(tx.clone());
+                    self.chips[link.picc_chip].bus.nfc.rx_log.push(tx.clone());
+                    let resp = self.chips[link.picc_chip].bus.nfc.local_tag.transceive(&tx);
+                    if let Some(r) = &resp {
+                        self.chips[link.picc_chip].bus.nfc.tx_log.push(r.clone());
+                        self.chips[link.pcd_chip].bus.nfc.last_rx = r.clone();
+                        self.chips[link.pcd_chip].bus.nfc.rx_log.push(r.clone());
+                    } else {
+                        self.chips[link.pcd_chip].bus.nfc.last_rx.clear();
+                    }
+                    self.chips[link.pcd_chip].bus.nfc.irq_flag = true;
+                    self.chips[link.picc_chip].bus.nfc.irq_flag = true;
+                }
+            }
         }
     }
 
@@ -531,6 +581,7 @@ impl MultiChipCluster {
             self.sync_uart_wires();
             self.sync_spi_wires();
             self.sync_i2c_buses();
+            self.sync_nfc_links();
             self.rf_medium.step(self.sim_time_ns, &mut self.chips);
             for chip in &mut self.chips {
                 if chip.dispatch_pending_ble_callback() {
@@ -583,6 +634,7 @@ impl MultiChipCluster {
                 self.sync_uart_wires();
                 self.sync_spi_wires();
                 self.sync_i2c_buses();
+                self.sync_nfc_links();
                 self.rf_medium.step(self.sim_time_ns, &mut self.chips);
                 for chip in &mut self.chips {
                     let _ = chip.dispatch_pending_ble_callback();

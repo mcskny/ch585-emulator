@@ -30,7 +30,9 @@ pub mod prelude {
     pub use crate::calibration::{
         AdcCalibrationModel, AdcChannelGainCal, AdcSettlingModel, CalibrationConfig, TimingModel,
     };
-    pub use crate::cluster::{GpioPinRef, GpioWire, I2cBus, MultiChipCluster, SpiWire, UartWire};
+    pub use crate::cluster::{
+        GpioPinRef, GpioWire, I2cBus, MultiChipCluster, NfcLink, SpiWire, UartWire,
+    };
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
     pub use crate::debug::{DebugModule, DebugSession, StopReason};
     pub use crate::elf::{ElfError, ElfImage, ElfSymbol};
@@ -44,6 +46,7 @@ pub mod prelude {
     pub use crate::peripherals::i2c::{I2c, I2cMemorySlave, I2cSlave};
     pub use crate::peripherals::lcd::Lcd;
     pub use crate::peripherals::led::Led;
+    pub use crate::peripherals::nfc::{iso14443a_crc, Nfc, NfcTag};
     pub use crate::peripherals::sys::{CurrentTable, IdleSkipStats, PowerMode, PowerReport};
     pub use crate::peripherals::usbfs::UsbFs;
     pub use crate::peripherals::usbhs::{UsbHostSpeed, UsbHostVirtualDev, UsbHs, UsbPacketLog};

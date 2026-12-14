@@ -3,6 +3,7 @@ pub mod gpio;
 pub mod i2c;
 pub mod lcd;
 pub mod led;
+pub mod nfc;
 pub mod pwm;
 pub mod rtc;
 pub mod spi;

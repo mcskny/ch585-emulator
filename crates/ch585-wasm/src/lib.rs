@@ -156,6 +156,25 @@ pub extern "C" fn ch585_set_adc_wave(ch: u8, kind: u8, p0: i32, p1: i32, p2: f32
 }
 
 #[no_mangle]
+pub extern "C" fn ch585_set_touch_pf(ch: u8, pf: f32) {
+    if (ch as usize) >= 14 {
+        return;
+    }
+    STATE.with(|cell| {
+        cell.borrow_mut().mach.bus.adc.set_touch_pf(ch as usize, pf);
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn ch585_nfc_set_field_mv(mv: i32) {
+    STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        s.mach.bus.nfc.external_field_mv = mv;
+        s.mach.bus.adc.nfc_energy_mv = mv;
+    });
+}
+
+#[no_mangle]
 pub extern "C" fn ch585_uart_inject_rx(uart_idx: u8, ptr: *const u8, len: usize) {
     if (uart_idx as usize) >= 4 || ptr.is_null() || len == 0 {
         return;
@@ -447,6 +466,44 @@ fn build_snapshot_json(state: &mut WasmState, max_logic: usize) -> String {
         push_hex_str(&mut out, rpt);
     }
     out.push_str("]},");
+
+    // Extended Peripheral Telemetry (I2C, USB1 FS, USB2 Host, LED, LCD, TouchKey, NFC)
+    let i2c = &mach.bus.i2c;
+    let usbfs = &mach.bus.usbfs;
+    let usbhs = &mach.bus.usbhs;
+    let led = &mach.bus.led;
+    let lcd = &mach.bus.lcd;
+    let nfc = &mach.bus.nfc;
+    let _ = write!(
+        out,
+        "\"i2c\":{{\"enabled\":{},\"busy\":{},\"addr\":{}}},\"usbfs\":{{\"enabled\":{},\"enumerated\":{},\"suspended\":{},\"packets\":{}}},\"usbhsHost\":{{\"enabled\":{},\"connected\":{},\"portSt\":{},\"frame\":{}}},\"led\":{{\"enabled\":{},\"busy\":{},\"words\":{}}},\"lcd\":{{\"enabled\":{},\"duty\":{},\"ram\":[{},{},{},{}]}},\"tkey\":{{\"enabled\":{},\"lastRaw\":{}}},\"nfc\":{{\"fieldOn\":{},\"energyMv\":{},\"irq\":{},\"rxCount\":{}}},",
+        (i2c.ctrl1 & 0x0001) != 0,
+        (i2c.star2 & 0x0002) != 0,
+        i2c.oaddr1,
+        usbfs.device_enabled(),
+        usbfs.enumerated,
+        usbfs.suspended,
+        usbfs.in_packets.len(),
+        usbhs.host_enabled(),
+        usbhs.host_device.is_some(),
+        usbhs.u2h_port_st,
+        usbhs.u2h_frame & 0x07FF,
+        (led.ctrl_mod & 0x08) != 0,
+        led.is_busy(),
+        led.tx_words.len(),
+        lcd.is_enabled(),
+        lcd.duty_coms(),
+        lcd.ram[0],
+        lcd.ram[1],
+        lcd.ram[2],
+        lcd.ram[3],
+        (mach.bus.adc.tkey_cfg & 0x01) != 0,
+        mach.bus.adc.data,
+        nfc.field_on,
+        nfc.external_field_mv,
+        nfc.irq_flag,
+        nfc.rx_log.len(),
+    );
 
     // Logic analyzer samples: [time_ns, pa, pb]
     let samples = &mach.bus.logic.samples;

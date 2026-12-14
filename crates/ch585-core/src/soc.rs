@@ -16,6 +16,7 @@ use crate::peripherals::i2c::{I2c, I2cSlave};
 use crate::peripherals::irq;
 use crate::peripherals::lcd::Lcd;
 use crate::peripherals::led::Led;
+use crate::peripherals::nfc::Nfc;
 use crate::peripherals::pwm::PwmX;
 use crate::peripherals::rtc::Rtc;
 use crate::peripherals::spi::Spi;
@@ -62,6 +63,7 @@ pub struct SysBus {
     pub pwm: PwmX,
     pub lcd: Lcd,
     pub led: Led,
+    pub nfc: Nfc,
     pub usbfs: UsbFs,
     pub usbhs: UsbHs,
     pub ble: BleBridge,
@@ -151,6 +153,7 @@ impl SysBus {
             pwm: PwmX::new(),
             lcd: Lcd::new(),
             led: Led::new(),
+            nfc: Nfc::new(),
             usbfs: UsbFs::new(),
             usbhs: UsbHs::new(),
             ble: BleBridge::new(),
@@ -586,6 +589,16 @@ impl SysBus {
                 self.pwm.step(cycles, &mut self.pfic);
             }
             self.led.step(cycles, &mut self.pfic, &self.sram);
+            if (self.sys.safe_clk_ctrl & 0x01) == 0 {
+                self.nfc.step(cycles, &mut self.pfic);
+                if self.nfc.external_field_mv > 0 {
+                    self.adc.nfc_energy_mv = self.nfc.external_field_mv;
+                }
+            } else {
+                self.pfic.sync_level_irq(irq::NFC, false);
+            }
+        } else {
+            self.pfic.sync_level_irq(irq::NFC, false);
         }
 
         if (slp1 & 0x10) == 0 && (!deep_pwr_down || (self.sys.slp_wake_ctrl & 0x01) != 0) {
@@ -713,6 +726,7 @@ impl SysBus {
             0x4000_8000..=0x4000_8073 => self.usbfs.read_u8(addr - 0x4000_8000),
             0x4000_9000..=0x4000_9203 => self.usbhs.read_u8(addr - 0x4000_9000),
             0x4000_C000..=0x4000_DFFF => self.ble.read_u8(addr - 0x4000_C000),
+            0x4000_E000..=0x4000_E3FF => self.nfc.read_u8(addr - 0x4000_E000),
             0x4000_F000..=0x4000_F01F => self.led.read_u8(addr - 0x4000_F000),
             _ => {
                 self.record_unknown_mmio(addr);
@@ -807,6 +821,7 @@ impl SysBus {
                 self.mmio_sync_requested = true;
             }
             0x4000_C000..=0x4000_DFFF => self.ble.write_u8(addr - 0x4000_C000, val),
+            0x4000_E000..=0x4000_E3FF => self.nfc.write_u8(addr - 0x4000_E000, val),
             0x4000_F000..=0x4000_F01F => {
                 self.led.write_u8(addr - 0x4000_F000, val);
                 self.mmio_sync_requested = true;
