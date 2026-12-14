@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::cpu::{Cpu, PendingCallback};
+use crate::peripherals::nfc::Nfc;
 use crate::rf::{
     format_mac_colon, read_slice_mem, read_u16_mem, read_u32_mem, read_u8_mem, write_slice_sram,
     write_u8_sram, RfOutgoingFrame, RfPacketKind, RfRoleListEntry, RfMode, RfState,
@@ -162,6 +163,17 @@ pub enum BleHookKind {
     RfIpSetRx,
     RfTx,
     RfRx,
+    // NFC-A (`CH58x_NFCA_LIB.h`)
+    NfcaPcdLibInit,
+    NfcaPcdLibStart,
+    NfcaPcdLibStop,
+    NfcaPcdAntennaOn,
+    NfcaPcdAntennaOff,
+    NfcaPcdCommunicate,
+    NfcaPcdGetStatus,
+    NfcaPcdGetRecvLen,
+    NfcaPcdGetRecvBits,
+    NfcaPcdSetOutDrv,
 }
 
 /// Virtual BLE / 2.4G / RF API bridge (`0x4000_C000..0x4000_DFFF` region) + Virtual BLE Central.
@@ -432,6 +444,17 @@ impl BleBridge {
             ("RFIP_SetRx", BleHookKind::RfIpSetRx),
             ("RF_Tx", BleHookKind::RfTx),
             ("RF_Rx", BleHookKind::RfRx),
+            // NFC-A (`CH58x_NFCA_LIB.h`)
+            ("nfca_pcd_lib_init", BleHookKind::NfcaPcdLibInit),
+            ("nfca_pcd_lib_start", BleHookKind::NfcaPcdLibStart),
+            ("nfca_pcd_lib_stop", BleHookKind::NfcaPcdLibStop),
+            ("nfca_pcd_antenna_on", BleHookKind::NfcaPcdAntennaOn),
+            ("nfca_pcd_antenna_off", BleHookKind::NfcaPcdAntennaOff),
+            ("nfca_pcd_communicate", BleHookKind::NfcaPcdCommunicate),
+            ("nfca_pcd_get_communicate_status", BleHookKind::NfcaPcdGetStatus),
+            ("nfca_pcd_get_recv_data_len", BleHookKind::NfcaPcdGetRecvLen),
+            ("nfca_pcd_get_recv_bits", BleHookKind::NfcaPcdGetRecvBits),
+            ("nfca_pcd_set_out_drv", BleHookKind::NfcaPcdSetOutDrv),
         ];
         for (name, kind) in map {
             if let Some(&addr) = addr_by_sym.get(name) {
@@ -1124,6 +1147,7 @@ impl BleBridge {
         cpu: &mut Cpu,
         flash: &mut [u8],
         sram: &mut [u8],
+        nfc: &mut Nfc,
         time_ns: u64,
         cycle: u64,
         flash_dirty: &mut bool,
@@ -1717,6 +1741,79 @@ impl BleBridge {
                     write_slice_sram(sram, ptr, &[]);
                 }
                 self.push_event(time_ns, cycle, "RfRx", format!("RF_Rx(buf=0x{ptr:08X}, {len}B)"));
+                Self::return_stub(cpu, 0)
+            }
+            BleHookKind::NfcaPcdLibInit => {
+                let cfg_ptr = cpu.regs[10];
+                if cfg_ptr != 0 {
+                    nfc.pcd_end_cb = read_u32_mem(flash, sram, cfg_ptr);
+                    nfc.pcd_send_buf = read_u32_mem(flash, sram, cfg_ptr.wrapping_add(8));
+                    nfc.pcd_recv_buf = read_u32_mem(flash, sram, cfg_ptr.wrapping_add(12));
+                    nfc.pcd_recv_buf_size = read_u16_mem(flash, sram, cfg_ptr.wrapping_add(24));
+                    nfc.pcd_status = 0; // NFCA_PCD_CONTROLLER_STATE_FREE
+                    self.push_event(
+                        time_ns,
+                        cycle,
+                        "NfcaPcdLibInit",
+                        format!(
+                            "nfca_pcd_lib_init(cb=0x{:08X}, tx=0x{:08X}, rx=0x{:08X})",
+                            nfc.pcd_end_cb, nfc.pcd_send_buf, nfc.pcd_recv_buf
+                        ),
+                    );
+                    Self::return_stub(cpu, 0)
+                } else {
+                    Self::return_stub(cpu, 1)
+                }
+            }
+            BleHookKind::NfcaPcdLibStart | BleHookKind::NfcaPcdAntennaOn => {
+                nfc.set_field(true);
+                Self::return_stub(cpu, 0)
+            }
+            BleHookKind::NfcaPcdLibStop | BleHookKind::NfcaPcdAntennaOff => {
+                nfc.set_field(false);
+                nfc.pcd_status = 0;
+                Self::return_stub(cpu, 0)
+            }
+            BleHookKind::NfcaPcdCommunicate => {
+                let bits = cpu.regs[10] as u16;
+                let tx_len = ((bits as usize).div_ceil(8)).min(256);
+                let tx = read_slice_mem(flash, sram, nfc.pcd_send_buf, tx_len);
+                if let Some(resp) = nfc.pcd_transceive(&tx) {
+                    let max_rx = if nfc.pcd_recv_buf_size > 0 {
+                        nfc.pcd_recv_buf_size as usize
+                    } else {
+                        256
+                    };
+                    let copy_len = resp.len().min(max_rx);
+                    if nfc.pcd_recv_buf != 0 {
+                        write_slice_sram(sram, nfc.pcd_recv_buf, &resp[..copy_len]);
+                    }
+                    nfc.pcd_recv_bytes = copy_len as u16;
+                    nfc.pcd_recv_bits = (copy_len * 8) as u16;
+                    nfc.pcd_status = 5; // NFCA_PCD_CONTROLLER_STATE_DONE
+                } else {
+                    nfc.pcd_recv_bytes = 0;
+                    nfc.pcd_recv_bits = 0;
+                    nfc.pcd_status = 4; // NFCA_PCD_CONTROLLER_STATE_OVERTIME
+                }
+                if nfc.pcd_end_cb != 0 {
+                    self.pending_callbacks.push_back(PendingCallback {
+                        entry_pc: nfc.pcd_end_cb,
+                        args: [0; 8],
+                        stack_blob: Vec::new(),
+                        blob_arg_patches: Vec::new(),
+                        read_back: None,
+                        tag: 0x4E46_4341,
+                        wake_from_wfi: true,
+                    });
+                }
+                Self::return_stub(cpu, 0)
+            }
+            BleHookKind::NfcaPcdGetStatus => Self::return_stub(cpu, nfc.pcd_status as u32),
+            BleHookKind::NfcaPcdGetRecvLen => Self::return_stub(cpu, nfc.pcd_recv_bytes as u32),
+            BleHookKind::NfcaPcdGetRecvBits => Self::return_stub(cpu, nfc.pcd_recv_bits as u32),
+            BleHookKind::NfcaPcdSetOutDrv => {
+                nfc.pcd_out_drv = cpu.regs[10] as u16;
                 Self::return_stub(cpu, 0)
             }
         }

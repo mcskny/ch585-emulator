@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use crate::peripherals::gpio::{ExtPinDrive, ExtPull};
 use crate::peripherals::i2c::I2cMasterAction;
+use crate::peripherals::irq;
+use crate::peripherals::usbhs::{UsbHostClusterAction, UsbHostSpeed};
 use crate::rf::{RfMedium, RfMediumConfig};
 use crate::soc::Ch585Machine;
 
@@ -61,6 +63,13 @@ pub struct NfcLink {
     pub picc_chip: usize,
 }
 
+/// Direct USB 2.0 High-Speed Host (`U2H`) to Device (`USB2`) link between two chips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbLink {
+    pub host_chip: usize,
+    pub device_chip: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OwnDrive {
     StrongHigh,
@@ -80,6 +89,7 @@ pub struct MultiChipCluster {
     pub spi_wires: Vec<SpiWire>,
     pub i2c_buses: Vec<I2cBus>,
     pub nfc_links: Vec<NfcLink>,
+    pub usb_links: Vec<UsbLink>,
     pub sim_time_ns: u64,
     pub quantum_us: u64,
 }
@@ -105,6 +115,7 @@ impl MultiChipCluster {
             spi_wires: Vec::new(),
             i2c_buses: Vec::new(),
             nfc_links: Vec::new(),
+            usb_links: Vec::new(),
             sim_time_ns: 0,
             quantum_us: 50,
         }
@@ -224,6 +235,177 @@ impl MultiChipCluster {
                 pcd_chip,
                 picc_chip,
             });
+        }
+    }
+
+    /// Connect `host_chip`'s USB 2.0 HS Host (`U2H`) directly to `device_chip`'s USB 2.0 HS Device controller.
+    pub fn connect_usb(&mut self, host_chip: usize, device_chip: usize) {
+        if host_chip < self.chips.len() && device_chip < self.chips.len() && host_chip != device_chip
+        {
+            self.chips[host_chip].bus.usbhs.host_cluster_linked = true;
+            self.chips[device_chip].bus.usbhs.host_attached = false;
+            self.usb_links.push(UsbLink {
+                host_chip,
+                device_chip,
+            });
+        }
+    }
+
+    pub fn sync_usb_links(&mut self) {
+        for link in &self.usb_links {
+            if link.host_chip >= self.chips.len() || link.device_chip >= self.chips.len() {
+                continue;
+            }
+            let host_up = self.chips[link.host_chip].bus.powered
+                && self.chips[link.host_chip].bus.usbhs.host_enabled();
+            let dev_up = self.chips[link.device_chip].bus.powered
+                && self.chips[link.device_chip].bus.usbhs.device_enabled();
+
+            // 1. Sync root port connect / disconnect state
+            if host_up {
+                let was_conn = (self.chips[link.host_chip].bus.usbhs.u2h_port_st & 0x0001) != 0;
+                if dev_up && !was_conn {
+                    let h = &mut self.chips[link.host_chip].bus.usbhs;
+                    let spd = if (h.u2h_cfg & 0x40) != 0 {
+                        UsbHostSpeed::Full as u16
+                    } else {
+                        UsbHostSpeed::High as u16
+                    };
+                    h.u2h_port_st = (h.u2h_port_st & !0x0600) | spd | 0x0001;
+                    h.u2h_port_chg |= 0x01;
+                } else if !dev_up && was_conn {
+                    let h = &mut self.chips[link.host_chip].bus.usbhs;
+                    h.u2h_port_st &= !(0x0001 | 0x0002);
+                    h.u2h_port_chg |= 0x01;
+                }
+            }
+
+            // 2. Deliver completed port reset to device
+            let do_reset = self.chips[link.host_chip].bus.usbhs.pending_host_reset;
+            if do_reset {
+                self.chips[link.host_chip].bus.usbhs.pending_host_reset = false;
+                if dev_up {
+                    let d = &mut self.chips[link.device_chip].bus.usbhs;
+                    d.dev_ad = 0;
+                    d.mis_st = 0x89; // HS_MOD | SIE_FREE | READY
+                    d.int_fg |= 0x41; // LINK_RDY | BUS_RST
+                }
+            }
+
+            // 3. Deliver pending host transaction (SETUP / IN / OUT) directly against device SRAM/EPs
+            let action = self.chips[link.host_chip]
+                .bus
+                .usbhs
+                .pending_host_action
+                .take();
+            if let Some(act) = action {
+                let dev_addr_target = self.chips[link.host_chip].bus.usbhs.u2h_dev_ad;
+                let host_rx_dma =
+                    (self.chips[link.host_chip].bus.usbhs.u2h_rx_dma & 0x1FFFF) as usize;
+
+                let (pid_st, rx_payload): (u8, Option<Vec<u8>>) = if !dev_up
+                    || self.chips[link.device_chip].bus.usbhs.dev_ad != dev_addr_target
+                {
+                    (0x00, None)
+                } else {
+                    let dev_bus = &mut self.chips[link.device_chip].bus;
+                    let d = &mut dev_bus.usbhs;
+                    match act {
+                        UsbHostClusterAction::Setup(data) => {
+                            let dma = (d.ep0_dma & 0x1FFFF) as usize;
+                            if data.len() == 8
+                                && dma + 8 <= dev_bus.sram.len()
+                                && (d.ep_rx_en & 1) != 0
+                            {
+                                dev_bus.sram[dma..dma + 8].copy_from_slice(&data);
+                                d.ep_rx_len[0] = 8;
+                                d.ep_rx_ctrl[0] =
+                                    (d.ep_rx_ctrl[0] & 0x07) | 0x80 | 0x10 | 0x08;
+                                d.int_st = 0x00;
+                                (0x02, None) // PID_ACK
+                            } else {
+                                (0x0A, None) // PID_NAK
+                            }
+                        }
+                        UsbHostClusterAction::In { ep, max_len } => {
+                            if ep >= 8 || (d.ep_tx_en & (1 << ep)) == 0 {
+                                (0x00, None)
+                            } else {
+                                let tx_res = d.ep_tx_ctrl[ep] & 0x03;
+                                if tx_res == 0x03 {
+                                    (0x0E, None) // PID_STALL
+                                } else if (d.ep_tx_ctrl[ep] & 0x80) == 0 && tx_res == 0x02 {
+                                    let dma = if ep == 0 {
+                                        (d.ep0_dma & 0x1FFFF) as usize
+                                    } else {
+                                        (d.ep_tx_dma[ep] & 0x1FFFF) as usize
+                                    };
+                                    let len = (d.ep_t_len[ep] as usize).min(max_len);
+                                    let bytes = if dma + len <= dev_bus.sram.len() {
+                                        dev_bus.sram[dma..dma + len].to_vec()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    d.ep_tx_ctrl[ep] |= 0x80; // DONE
+                                    d.int_st = 0x40 | (ep as u8);
+                                    (0x02, Some(bytes)) // PID_ACK
+                                } else {
+                                    (0x0A, None) // PID_NAK
+                                }
+                            }
+                        }
+                        UsbHostClusterAction::Out { ep, data } => {
+                            if ep >= 8 || (d.ep_rx_en & (1 << ep)) == 0 {
+                                (0x00, None)
+                            } else {
+                                let rx_res = d.ep_rx_ctrl[ep] & 0x03;
+                                if rx_res == 0x03 {
+                                    (0x0E, None) // PID_STALL
+                                } else if (d.ep_rx_ctrl[ep] & 0x80) == 0 && rx_res == 0x02 {
+                                    let dma = if ep == 0 {
+                                        (d.ep0_dma & 0x1FFFF) as usize
+                                    } else {
+                                        (d.ep_rx_dma[ep] & 0x1FFFF) as usize
+                                    };
+                                    let len = data.len();
+                                    if dma + len <= dev_bus.sram.len() {
+                                        dev_bus.sram[dma..dma + len].copy_from_slice(&data);
+                                    }
+                                    d.ep_rx_len[ep] = len as u16;
+                                    d.ep_rx_ctrl[ep] = (d.ep_rx_ctrl[ep] & 0x07) | 0x80 | 0x10;
+                                    d.int_st = ep as u8;
+                                    (0x02, None) // PID_ACK
+                                } else {
+                                    (0x0A, None) // PID_NAK
+                                }
+                            }
+                        }
+                    }
+                };
+
+                // Complete transfer on host side
+                let host_bus = &mut self.chips[link.host_chip].bus;
+                if let Some(bytes) = rx_payload {
+                    if host_rx_dma + bytes.len() <= host_bus.sram.len() {
+                        host_bus.sram[host_rx_dma..host_rx_dma + bytes.len()]
+                            .copy_from_slice(&bytes);
+                    }
+                    host_bus.usbhs.u2h_rx_len = bytes.len() as u16;
+                } else {
+                    host_bus.usbhs.u2h_rx_len = 0;
+                }
+                host_bus.usbhs.u2h_int_st = pid_st;
+                host_bus.usbhs.u2h_int_flag |= 0x10; // USBHS_UHIF_TRANSFER
+            }
+
+            // 4. Sync PFIC IRQs on both chips
+            let h_bus = &mut self.chips[link.host_chip].bus;
+            h_bus.usbhs.sync_host_irq(&mut h_bus.pfic);
+            let d_bus = &mut self.chips[link.device_chip].bus;
+            let dev_irq = d_bus.usbhs.device_enabled()
+                && ((d_bus.usbhs.int_fg & d_bus.usbhs.int_en) != 0
+                    || ((d_bus.usbhs.int_en & 0x10) != 0 && d_bus.usbhs.any_ep_done()));
+            d_bus.pfic.sync_level_irq(irq::USB2_DEVICE, dev_irq);
         }
     }
 
@@ -445,9 +627,21 @@ impl MultiChipCluster {
                 [wire.tx_cursor..wire.tx_cursor + take]
                 .to_vec();
             wire.tx_cursor += take;
-            self.chips[wire.dst_chip].bus.spis[wire.dst_spi]
-                .rx_feed
-                .extend(bytes);
+            if self.chips[wire.dst_chip].bus.spis[wire.dst_spi].is_slave() {
+                let mut miso = Vec::with_capacity(bytes.len());
+                for b in bytes {
+                    miso.push(
+                        self.chips[wire.dst_chip].bus.spis[wire.dst_spi].slave_transfer_byte(b),
+                    );
+                }
+                self.chips[wire.src_chip].bus.spis[wire.src_spi]
+                    .rx_feed
+                    .extend(miso);
+            } else {
+                self.chips[wire.dst_chip].bus.spis[wire.dst_spi]
+                    .rx_feed
+                    .extend(bytes);
+            }
         }
     }
 
@@ -582,6 +776,7 @@ impl MultiChipCluster {
             self.sync_spi_wires();
             self.sync_i2c_buses();
             self.sync_nfc_links();
+            self.sync_usb_links();
             self.rf_medium.step(self.sim_time_ns, &mut self.chips);
             for chip in &mut self.chips {
                 if chip.dispatch_pending_ble_callback() {
@@ -635,6 +830,7 @@ impl MultiChipCluster {
                 self.sync_spi_wires();
                 self.sync_i2c_buses();
                 self.sync_nfc_links();
+                self.sync_usb_links();
                 self.rf_medium.step(self.sim_time_ns, &mut self.chips);
                 for chip in &mut self.chips {
                     let _ = chip.dispatch_pending_ble_callback();

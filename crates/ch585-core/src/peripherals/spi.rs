@@ -50,7 +50,33 @@ impl Spi {
     }
 
     #[inline]
+    pub fn is_slave(&self) -> bool {
+        (self.ctrl_mod & 0x01) != 0
+    }
+
+    /// Execute one full-duplex byte exchange when operating in SPI Slave mode (`RB_SPI_MODE_SLAVE`).
+    /// Returns the MISO byte shifted out to the master and latches `mosi_byte` into RX state.
+    pub fn slave_transfer_byte(&mut self, mosi_byte: u8) -> u8 {
+        let dir_in = (self.ctrl_mod & 0x10) != 0;
+        let miso = if !dir_in {
+            self.fifo.pop_front().unwrap_or(self.buffer)
+        } else {
+            self.buffer
+        };
+        self.rx_feed.push_back(mosi_byte);
+        self.buffer = mosi_byte;
+        if dir_in && self.fifo.len() < 8 {
+            self.fifo.push_back(mosi_byte);
+        }
+        self.int_flag |= 0x42; // RB_SPI_FREE | RB_SPI_IF_BYTE_END
+        miso
+    }
+
+    #[inline]
     pub fn next_event_cycles(&self) -> Option<u32> {
+        if self.is_slave() {
+            return None;
+        }
         if self.total_cnt > 0 || !self.fifo.is_empty() {
             Some(1)
         } else {
@@ -61,7 +87,7 @@ impl Spi {
     #[inline]
     pub fn step(&mut self, _cycles: u32, pfic: &mut Pfic, sram: &mut [u8]) {
         self.dma_active_step = false;
-        if self.total_cnt == 0 && self.fifo.is_empty() {
+        if self.is_slave() || (self.total_cnt == 0 && self.fifo.is_empty()) {
             if let Some(irqn) = self.irqn {
                 pfic.sync_level_irq(irqn, (self.int_flag & self.inter_en & 0x9F) != 0);
             }

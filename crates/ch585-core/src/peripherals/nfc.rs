@@ -129,6 +129,16 @@ pub struct Nfc {
     pub rx_log: Vec<Vec<u8>>,
     pub pending_cluster_tx: Option<Vec<u8>>,
     pub last_rx: Vec<u8>,
+
+    // libCH58x_NFCA.a PCD symbol-bridge state
+    pub pcd_end_cb: u32,
+    pub pcd_send_buf: u32,
+    pub pcd_recv_buf: u32,
+    pub pcd_recv_buf_size: u16,
+    pub pcd_status: u8,
+    pub pcd_recv_bytes: u16,
+    pub pcd_recv_bits: u16,
+    pub pcd_out_drv: u16,
 }
 
 impl Default for Nfc {
@@ -151,6 +161,14 @@ impl Nfc {
             rx_log: Vec::new(),
             pending_cluster_tx: None,
             last_rx: Vec::new(),
+            pcd_end_cb: 0,
+            pcd_send_buf: 0,
+            pcd_recv_buf: 0,
+            pcd_recv_buf_size: 0,
+            pcd_status: 0,
+            pcd_recv_bytes: 0,
+            pcd_recv_bits: 0,
+            pcd_out_drv: 1 << 13,
         }
     }
 

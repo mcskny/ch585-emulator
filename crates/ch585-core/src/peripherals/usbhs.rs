@@ -12,6 +12,14 @@ pub enum UsbHostSpeed {
     High = 0x0400,
 }
 
+/// Pending USB2 Host transaction forwarded to a peer chip's USB2 Device controller in `MultiChipCluster`.
+#[derive(Debug, Clone)]
+pub enum UsbHostClusterAction {
+    Setup(Vec<u8>),
+    In { ep: usize, max_len: usize },
+    Out { ep: usize, data: Vec<u8> },
+}
+
 /// Virtual USB device attached to `UsbHs` when operating in host mode (`U2H_*`).
 #[derive(Debug, Clone)]
 pub struct UsbHostVirtualDev {
@@ -163,6 +171,9 @@ pub struct UsbHs {
     pub u2h_port_chg: u8,     // 0x136
     pub u2h_bc_ctrl: u32,     // 0x13C
     pub host_device: Option<UsbHostVirtualDev>,
+    pub host_cluster_linked: bool,
+    pub pending_host_reset: bool,
+    pub pending_host_action: Option<UsbHostClusterAction>,
     u2h_reset_rem: u32,
     u2h_sof_acc: u32,
 
@@ -258,6 +269,9 @@ impl UsbHs {
             u2h_port_chg: 0,
             u2h_bc_ctrl: 0,
             host_device: None,
+            host_cluster_linked: false,
+            pending_host_reset: false,
+            pending_host_action: None,
             u2h_reset_rem: 0,
             u2h_sof_acc: 0,
             host_attached: true,
@@ -328,7 +342,7 @@ impl UsbHs {
     }
 
     #[inline]
-    fn sync_host_irq(&self, pfic: &mut Pfic) {
+    pub fn sync_host_irq(&self, pfic: &mut Pfic) {
         let asserted = self.host_enabled()
             && ((self.u2h_int_flag & self.u2h_int_en) != 0
                 || (self.u2h_port_chg & self.u2h_port_int_en) != 0);
@@ -561,7 +575,7 @@ impl UsbHs {
         self.sync_irq(pfic);
     }
 
-    fn any_ep_done(&self) -> bool {
+    pub fn any_ep_done(&self) -> bool {
         (0..8).any(|ep| ((self.ep_tx_ctrl[ep] | self.ep_rx_ctrl[ep]) & 0x80) != 0)
     }
 
@@ -734,6 +748,10 @@ impl UsbHs {
                     dev.configured = 0;
                     self.u2h_port_st |= 0x0002; // PORT_EN
                     self.u2h_port_chg |= 0x02; // USBHS_UHIF_PORT_EN
+                } else if self.host_cluster_linked {
+                    self.u2h_port_st |= 0x0002; // PORT_EN
+                    self.u2h_port_chg |= 0x02; // USBHS_UHIF_PORT_EN
+                    self.pending_host_reset = true;
                 }
             }
         }
@@ -768,6 +786,41 @@ impl UsbHs {
             let tx_addr = (self.u2h_tx_dma & 0x1FFFF) as usize;
             let rx_addr = (self.u2h_rx_dma & 0x1FFFF) as usize;
             let max_rx = (self.u2h_rx_max_len as usize).min(2048);
+
+            if self.host_cluster_linked && self.host_device.is_none() {
+                self.dma_active_step = true;
+                match token {
+                    0x0D => {
+                        let data = if tx_addr + 8 <= sram.len() {
+                            sram[tx_addr..tx_addr + 8].to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                        self.pending_host_action = Some(UsbHostClusterAction::Setup(data));
+                    }
+                    0x09 => {
+                        self.pending_host_action = Some(UsbHostClusterAction::In {
+                            ep,
+                            max_len: max_rx,
+                        });
+                    }
+                    0x01 => {
+                        let len = (self.u2h_tx_len as usize).min(2048);
+                        let data = if tx_addr + len <= sram.len() {
+                            sram[tx_addr..tx_addr + len].to_vec()
+                        } else {
+                            Vec::new()
+                        };
+                        self.pending_host_action = Some(UsbHostClusterAction::Out { ep, data });
+                    }
+                    _ => {
+                        self.u2h_int_st = 0x00;
+                        self.u2h_int_flag |= 0x10;
+                    }
+                }
+                self.sync_host_irq(pfic);
+                return;
+            }
 
             self.dma_active_step = true;
             self.u2h_int_flag |= 0x10; // USBHS_UHIF_TRANSFER

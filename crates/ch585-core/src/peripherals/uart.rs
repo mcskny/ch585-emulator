@@ -63,6 +63,33 @@ impl Uart {
         std::mem::take(&mut self.tx_log)
     }
 
+    /// Update external CTS line state (updates `RB_MSR_CTS` bit 4 and latches `RB_MSR_CTS_CHG` bit 0 on change).
+    pub fn set_cts(&mut self, asserted: bool) {
+        let prev = (self.msr & 0x10) != 0;
+        if asserted {
+            self.msr |= 0x10;
+        } else {
+            self.msr &= !0x10;
+        }
+        if prev != asserted {
+            self.msr |= 0x01; // RB_MSR_CTS_CHG
+        }
+    }
+
+    /// Returns whether UART RTS is currently asserted (respecting `RB_MCR_AU_FLOW_EN` RX FIFO backpressure).
+    pub fn rts_asserted(&self) -> bool {
+        if (self.mcr & 0x20) != 0 {
+            (self.mcr & 0x02) != 0 && self.rx_fifo.len() < 7
+        } else {
+            (self.mcr & 0x02) != 0
+        }
+    }
+
+    #[inline]
+    fn tx_blocked_by_cts(&self) -> bool {
+        (self.mcr & 0x20) != 0 && (self.msr & 0x10) == 0
+    }
+
     fn rx_trig_threshold(&self) -> usize {
         match (self.fcr >> 6) & 0x03 {
             0 => 1,
@@ -104,7 +131,7 @@ impl Uart {
         let bit_cycles = ((self.dl.max(1) as u32) * (self.div.max(1) as u32) * 8).max(1);
         let byte_cycles = (bit_cycles * 10).min(1000);
         let mut best: Option<u32> = None;
-        if !self.tx_fifo.is_empty() {
+        if !self.tx_fifo.is_empty() && !self.tx_blocked_by_cts() {
             let c = byte_cycles.saturating_sub(self.tx_cycle_acc).max(1);
             best = Some(c);
         }
@@ -132,7 +159,7 @@ impl Uart {
         // Shift out TX FIFO at configured baud (or fast rate)
         let bit_cycles = ((self.dl.max(1) as u32) * (self.div.max(1) as u32) * 8).max(1);
         let byte_cycles = (bit_cycles * 10).min(1000); // cap stall in high baud / fast tests
-        if !self.tx_fifo.is_empty() {
+        if !self.tx_fifo.is_empty() && !self.tx_blocked_by_cts() {
             self.tx_cycle_acc += cycles;
             while self.tx_cycle_acc >= byte_cycles {
                 self.tx_cycle_acc -= byte_cycles;
@@ -184,7 +211,11 @@ impl Uart {
                 v
             }
             0x05 => self.lsr(),
-            0x06 => self.msr,
+            0x06 => {
+                let v = self.msr;
+                self.msr &= !0x0F; // RZ: clear *_CHG bits on read
+                v
+            }
             0x08 => {
                 let b = self.rx_fifo.pop_front().unwrap_or(0);
                 if self.rx_fifo.is_empty() {

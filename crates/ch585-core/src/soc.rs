@@ -1782,6 +1782,7 @@ impl Ch585Machine {
                 &mut self.cpu,
                 &mut self.bus.flash,
                 &mut self.bus.sram,
+                &mut self.bus.nfc,
                 self.bus.total_time_ns,
                 self.bus.total_cycles,
                 &mut flash_dirty,

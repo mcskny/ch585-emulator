@@ -31,7 +31,7 @@ pub mod prelude {
         AdcCalibrationModel, AdcChannelGainCal, AdcSettlingModel, CalibrationConfig, TimingModel,
     };
     pub use crate::cluster::{
-        GpioPinRef, GpioWire, I2cBus, MultiChipCluster, NfcLink, SpiWire, UartWire,
+        GpioPinRef, GpioWire, I2cBus, MultiChipCluster, NfcLink, SpiWire, UartWire, UsbLink,
     };
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
     pub use crate::debug::{DebugModule, DebugSession, StopReason};

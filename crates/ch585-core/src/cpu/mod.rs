@@ -787,6 +787,7 @@ impl Cpu {
             self,
             &mut bus.flash,
             &mut bus.sram,
+            &mut bus.nfc,
             approx_ns,
             approx_cycles,
             &mut flash_dirty,
