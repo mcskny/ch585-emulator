@@ -89,6 +89,18 @@ const dom = {
   nfcMv: document.getElementById("nfc-mv"),
   btnNfcApply: document.getElementById("btn-nfc-apply"),
   btnNfcOff: document.getElementById("btn-nfc-off"),
+  lcdMatrixGrid: document.getElementById("lcd-matrix-grid"),
+  ledWordBits: document.getElementById("led-word-bits"),
+
+  mmioPreset: document.getElementById("mmio-preset"),
+  mmioAddr: document.getElementById("mmio-addr"),
+  mmioVal: document.getElementById("mmio-val"),
+  btnMmioRead: document.getElementById("btn-mmio-read"),
+  btnMmioWrite: document.getElementById("btn-mmio-write"),
+  mmioOut: document.getElementById("mmio-out"),
+
+  btnProfToggle: document.getElementById("btn-prof-toggle"),
+  profilerOut: document.getElementById("profiler-out"),
 };
 
 const qfn48 = new Qfn48Widget(dom.qfn48Host, {
@@ -138,6 +150,9 @@ function setControlsEnabled(enabled) {
     dom.btnTkeyRelease,
     dom.btnNfcApply,
     dom.btnNfcOff,
+    dom.btnMmioRead,
+    dom.btnMmioWrite,
+    dom.btnProfToggle,
   ]) {
     btn.disabled = !enabled;
   }
@@ -331,6 +346,62 @@ function refreshSnapshot() {
       `TouchKey : ${snap.tkey.enabled ? "ON" : "OFF"} | LastRaw=${snap.tkey.lastRaw}`,
       `NFC-A    : Carrier=${snap.nfc.fieldOn ? "ON" : "OFF"} | Energy=${snap.nfc.energyMv}mV | IRQ=${snap.nfc.irq} | RxFrames=${snap.nfc.rxCount}`,
     ].join("\n");
+
+    if (dom.lcdMatrixGrid) {
+      const cells = [];
+      for (let com = 0; com < 4; com++) {
+        for (let seg = 0; seg < 28; seg++) {
+          const word = snap.lcd.ram[Math.floor(seg / 8)] >>> 0;
+          const on = snap.lcd.enabled && (((word >>> ((seg % 8) * 4 + com)) & 1) !== 0);
+          const el = document.createElement("span");
+          el.className = on ? "lcd-cell on" : "lcd-cell";
+          cells.push(el);
+        }
+      }
+      dom.lcdMatrixGrid.replaceChildren(...cells);
+    }
+
+    if (dom.ledWordBits) {
+      const w = (snap.led.lastWord ?? 0) >>> 0;
+      const bits = [];
+      for (let b = 31; b >= 0; b--) {
+        const el = document.createElement("span");
+        el.className = ((w >>> b) & 1) !== 0 ? "led-bit on" : "led-bit";
+        el.title = `Bit ${b}`;
+        bits.push(el);
+      }
+      dom.ledWordBits.replaceChildren(...bits);
+    }
+  }
+
+  // Live Profiler
+  if (dom.profilerOut && snap.profiler) {
+    const p = snap.profiler;
+    dom.btnProfToggle.textContent = p.enabled ? "Disable Profiler" : "Enable Profiler";
+    if (!p.enabled) {
+      dom.profilerOut.textContent =
+        "Profiler disabled (click Enable Profiler to sample ELF symbols and ISRs).";
+    } else {
+      const tot = Math.max(1, p.totalCycles);
+      const lines = [
+        `TotalCycles=${p.totalCycles} | MaxStackUsed=${p.maxStackBytes}B`,
+        "--- Top Functions ---",
+      ];
+      for (const f of p.funcs) {
+        const pct = ((f.cycles * 100) / tot).toFixed(1).padStart(5, " ");
+        const barLen = Math.min(16, Math.round((f.cycles * 16) / tot));
+        lines.push(
+          `${pct}% [${"#".repeat(barLen).padEnd(16, ".")}] ${f.name} (${f.cycles} cyc, ${f.calls} calls)`
+        );
+      }
+      if (p.isrs.length > 0) {
+        lines.push("--- Active ISRs ---");
+        for (const r of p.isrs) {
+          lines.push(`${r.name}: count=${r.count} cycles=${r.cycles}`);
+        }
+      }
+      dom.profilerOut.textContent = lines.join("\n");
+    }
   }
 
   // Logic Analyzer
@@ -563,6 +634,39 @@ function wireEvents() {
   dom.btnNfcOff.addEventListener("click", () => {
     if (!state.wasm?.ch585_nfc_set_field_mv) return;
     state.wasm.ch585_nfc_set_field_mv(0);
+    refreshSnapshot();
+  });
+
+  // MMIO Register Inspector
+  dom.mmioPreset.addEventListener("change", () => {
+    dom.mmioAddr.value = dom.mmioPreset.value;
+  });
+  dom.btnMmioRead.addEventListener("click", () => {
+    if (!state.wasm?.ch585_mmio_read32) return;
+    const addr = Number.parseInt(dom.mmioAddr.value.trim(), 16) >>> 0;
+    const val = state.wasm.ch585_mmio_read32(addr) >>> 0;
+    const hex = `0x${val.toString(16).toUpperCase().padStart(8, "0")}`;
+    dom.mmioVal.value = hex;
+    dom.mmioOut.textContent = `READ  [0x${addr.toString(16).toUpperCase().padStart(8, "0")}] = ${hex} (${val})`;
+  });
+  dom.btnMmioWrite.addEventListener("click", () => {
+    if (!state.wasm?.ch585_mmio_write32) return;
+    const addr = Number.parseInt(dom.mmioAddr.value.trim(), 16) >>> 0;
+    const val = Number.parseInt(dom.mmioVal.value.trim(), 16) >>> 0;
+    state.wasm.ch585_mmio_write32(addr, val);
+    const rb = state.wasm.ch585_mmio_read32(addr) >>> 0;
+    dom.mmioOut.textContent = `WRITE [0x${addr.toString(16).toUpperCase().padStart(8, "0")}] <= 0x${val
+      .toString(16)
+      .toUpperCase()
+      .padStart(8, "0")} | readback=0x${rb.toString(16).toUpperCase().padStart(8, "0")}`;
+    refreshSnapshot();
+  });
+
+  // Live Profiler toggle
+  dom.btnProfToggle.addEventListener("click", () => {
+    if (!state.wasm?.ch585_set_profiler_enabled || !state.latestSnap?.profiler) return;
+    const next = state.latestSnap.profiler.enabled ? 0 : 1;
+    state.wasm.ch585_set_profiler_enabled(next);
     refreshSnapshot();
   });
 }

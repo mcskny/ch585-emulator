@@ -2,6 +2,7 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
+use ch585_core::bus::Bus;
 use ch585_core::cpu::Privilege;
 use ch585_core::peripherals::adc::AdcWaveform;
 use ch585_core::peripherals::gpio::{ExtPinDrive, PinElectricState};
@@ -172,6 +173,21 @@ pub extern "C" fn ch585_nfc_set_field_mv(mv: i32) {
         s.mach.bus.nfc.external_field_mv = mv;
         s.mach.bus.adc.nfc_energy_mv = mv;
     });
+}
+
+#[no_mangle]
+pub extern "C" fn ch585_mmio_read32(addr: u32) -> u32 {
+    STATE.with(|cell| cell.borrow_mut().mach.bus.read_u32(addr))
+}
+
+#[no_mangle]
+pub extern "C" fn ch585_mmio_write32(addr: u32, val: u32) {
+    STATE.with(|cell| cell.borrow_mut().mach.bus.write_u32(addr, val));
+}
+
+#[no_mangle]
+pub extern "C" fn ch585_set_profiler_enabled(en: u8) {
+    STATE.with(|cell| cell.borrow_mut().mach.enable_profiler(en != 0));
 }
 
 #[no_mangle]
@@ -476,7 +492,7 @@ fn build_snapshot_json(state: &mut WasmState, max_logic: usize) -> String {
     let nfc = &mach.bus.nfc;
     let _ = write!(
         out,
-        "\"i2c\":{{\"enabled\":{},\"busy\":{},\"addr\":{}}},\"usbfs\":{{\"enabled\":{},\"enumerated\":{},\"suspended\":{},\"packets\":{}}},\"usbhsHost\":{{\"enabled\":{},\"connected\":{},\"portSt\":{},\"frame\":{}}},\"led\":{{\"enabled\":{},\"busy\":{},\"words\":{}}},\"lcd\":{{\"enabled\":{},\"duty\":{},\"ram\":[{},{},{},{}]}},\"tkey\":{{\"enabled\":{},\"lastRaw\":{}}},\"nfc\":{{\"fieldOn\":{},\"energyMv\":{},\"irq\":{},\"rxCount\":{}}},",
+        "\"i2c\":{{\"enabled\":{},\"busy\":{},\"addr\":{}}},\"usbfs\":{{\"enabled\":{},\"enumerated\":{},\"suspended\":{},\"packets\":{}}},\"usbhsHost\":{{\"enabled\":{},\"connected\":{},\"portSt\":{},\"frame\":{}}},\"led\":{{\"enabled\":{},\"busy\":{},\"words\":{},\"lastWord\":{}}},\"lcd\":{{\"enabled\":{},\"duty\":{},\"ram\":[{},{},{},{}]}},\"tkey\":{{\"enabled\":{},\"lastRaw\":{}}},\"nfc\":{{\"fieldOn\":{},\"energyMv\":{},\"irq\":{},\"rxCount\":{}}},",
         (i2c.ctrl1 & 0x0001) != 0,
         (i2c.star2 & 0x0002) != 0,
         i2c.oaddr1,
@@ -491,6 +507,7 @@ fn build_snapshot_json(state: &mut WasmState, max_logic: usize) -> String {
         (led.ctrl_mod & 0x08) != 0,
         led.is_busy(),
         led.tx_words.len(),
+        led.tx_words.last().copied().unwrap_or(0),
         lcd.is_enabled(),
         lcd.duty_coms(),
         lcd.ram[0],
@@ -504,6 +521,40 @@ fn build_snapshot_json(state: &mut WasmState, max_logic: usize) -> String {
         nfc.irq_flag,
         nfc.rx_log.len(),
     );
+
+    // Live Profiler Summary
+    if mach.profiler.enabled {
+        let rep = mach.profiler_report();
+        let mut funcs = rep.functions;
+        funcs.sort_by(|a, b| b.self_cycles.cmp(&a.self_cycles));
+        let mut isrs = rep.isrs;
+        isrs.sort_by(|a, b| b.total_cycles.cmp(&a.total_cycles));
+        let _ = write!(
+            out,
+            "\"profiler\":{{\"enabled\":true,\"totalCycles\":{},\"maxStackBytes\":{},\"funcs\":[",
+            rep.total_cycles, rep.stack.max_used_bytes
+        );
+        for (idx, f) in funcs.iter().take(8).enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, &f.name);
+            let _ = write!(out, ",\"cycles\":{},\"calls\":{}}}", f.self_cycles, f.calls);
+        }
+        out.push_str("],\"isrs\":[");
+        for (idx, r) in isrs.iter().take(6).enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            push_json_str(&mut out, &r.name);
+            let _ = write!(out, ",\"count\":{},\"cycles\":{}}}", r.count, r.total_cycles);
+        }
+        out.push_str("]},");
+    } else {
+        out.push_str("\"profiler\":{\"enabled\":false,\"totalCycles\":0,\"maxStackBytes\":0,\"funcs\":[],\"isrs\":[]},");
+    }
 
     // Logic analyzer samples: [time_ns, pa, pb]
     let samples = &mach.bus.logic.samples;

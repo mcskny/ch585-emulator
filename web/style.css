@@ -593,6 +593,46 @@
     background: #14532d;
     color: #86efac;
   }
+
+  .lcd-matrix {
+    display: grid;
+    grid-template-columns: repeat(28, minmax(6px, 1fr));
+    gap: 2px;
+    margin-block: 6px;
+    padding: 6px;
+    border-radius: 6px;
+    background: var(--bg-elev);
+  }
+
+  .lcd-cell {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    background: rgba(148, 163, 184, 0.2);
+  }
+
+  .lcd-cell.on {
+    background: #38bdf8;
+  }
+
+  .led-bits {
+    display: grid;
+    grid-template-columns: repeat(32, minmax(5px, 1fr));
+    gap: 2px;
+    margin-block-end: 4px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    background: var(--bg-elev);
+  }
+
+  .led-bit {
+    height: 8px;
+    border-radius: 2px;
+    background: rgba(148, 163, 184, 0.2);
+  }
+
+  .led-bit.on {
+    background: #4ade80;
+  }
 }
 
 @layer utilities {

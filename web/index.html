@@ -274,6 +274,54 @@
           <button id="btn-nfc-apply" type="button" disabled>Apply NFC Field</button>
           <button id="btn-nfc-off" type="button" disabled>Field Off</button>
         </div>
+        <div class="panel-hint mono">LCD Segment Matrix (4 COM × 28 SEG) &amp; LED Last 32-bit Word</div>
+        <div id="lcd-matrix-grid" class="lcd-matrix" aria-label="LCD 4 by 28 segment matrix"></div>
+        <div id="led-word-bits" class="led-bits" aria-label="LED 32-bit shift output"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="mmio-inspector-heading">
+        <div class="panel-header">
+          <h2 id="mmio-inspector-heading">Live MMIO Register Inspector</h2>
+        </div>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="mmio-preset">Peripheral</label>
+            <select id="mmio-preset" name="mmio_preset">
+              <option value="0x40001040">SYS (0x40001040)</option>
+              <option value="0x400010A0">GPIO PA (0x400010A0)</option>
+              <option value="0x40002000">TMR0 (0x40002000)</option>
+              <option value="0x40003000">UART0 (0x40003000)</option>
+              <option value="0x40004000">SPI0 (0x40004000)</option>
+              <option value="0x40004800">I2C (0x40004800)</option>
+              <option value="0x40005000">PWMX (0x40005000)</option>
+              <option value="0x40006000">LCD (0x40006000)</option>
+              <option value="0x40008000">USB1 FS (0x40008000)</option>
+              <option value="0x40009000">USB2 HS (0x40009000)</option>
+              <option value="0x40009100">USB2 Host (0x40009100)</option>
+              <option value="0x4000E000">NFC-A (0x4000E000)</option>
+              <option value="0x4000F000">LED (0x4000F000)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="mmio-addr">Address (hex)</label>
+            <input id="mmio-addr" name="mmio_addr" type="text" value="0x40001040" spellcheck="false">
+          </div>
+          <div class="form-field">
+            <label for="mmio-val">Value u32 (hex)</label>
+            <input id="mmio-val" name="mmio_val" type="text" value="0x00000000" spellcheck="false">
+          </div>
+          <button id="btn-mmio-read" type="button" disabled>Read u32</button>
+          <button id="btn-mmio-write" type="button" disabled>Write u32</button>
+        </div>
+        <pre id="mmio-out" class="terminal-box" aria-live="polite">Select an address and click Read u32.</pre>
+      </section>
+
+      <section class="panel" aria-labelledby="profiler-heading">
+        <div class="panel-header">
+          <h2 id="profiler-heading">Live Function &amp; ISR Profiler</h2>
+          <button id="btn-prof-toggle" type="button" disabled>Enable Profiler</button>
+        </div>
+        <pre id="profiler-out" class="terminal-box" aria-live="polite">Profiler disabled (click Enable Profiler to sample ELF symbols and ISRs).</pre>
       </section>
     </div>
   </main>
