@@ -95,7 +95,7 @@ Common CLI options:
 - `--ms <N>` / `--cycles <N>`: simulation duration
 - `--board macropad_v2`: attach `MacropadV2Board` external hardware model
 - `--pin PB9:high` / `--pull PB0:up` / `--adc 0=1650` / `--adc-noise 5mV`: initial pin & ADC setup
-- `--at 200ms:adc:0=2800` / `--scenario scenario.json`: timed external stimuli
+- `--at 200ms:adc:0=2800` / `--at 50ms:tkey:3=10pF` / `--at 80ms:nfc:1800mV` / `--scenario scenario.json`: timed external stimuli
 - `--usb-full`, `--usb-decode`, `--ble`, `--uart 2`, `--gpio`: inspect decoded output
 - `--vcd trace.vcd` / `--vcd-pins PB10,PB5,PB6`: export IEEE 1364 VCD waveform
 - `--profile`, `--json`, `--exact`, `--calibration cal.json`, `--lse-fail`, `--vdd 3000mV`

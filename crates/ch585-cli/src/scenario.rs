@@ -34,6 +34,8 @@ pub enum EventAction {
     BleDisconnect { reason: u8 },
     BleReconnect,
     BleGattWrite { uuid: u16, data: Vec<u8> },
+    Tkey { ch: usize, pf: f32 },
+    NfcFieldMv(i32),
 }
 
 #[derive(Debug, Clone)]
@@ -254,6 +256,34 @@ pub fn parse_action(kind: &str, spec: &str) -> Result<EventAction, String> {
                 Err(format!("Unknown ble action '{spec}'"))
             }
         }
+        "tkey" | "touch" => {
+            let (ch_s, pf_s) = spec
+                .split_once('=')
+                .or_else(|| spec.split_once(':'))
+                .ok_or_else(|| format!("Invalid tkey spec '{spec}' (expected <ch>=<pf>)"))?;
+            let ch: usize = ch_s.trim().parse().map_err(|_| format!("Bad ch '{ch_s}'"))?;
+            let pf: f32 = pf_s
+                .trim()
+                .trim_end_matches("pF")
+                .trim_end_matches("pf")
+                .trim()
+                .parse()
+                .map_err(|_| format!("Bad pF '{pf_s}'"))?;
+            if ch >= 14 {
+                return Err(format!("TouchKey channel {ch} out of range 0..13"));
+            }
+            Ok(EventAction::Tkey { ch, pf })
+        }
+        "nfc" | "nfc-field" | "nfc_field" => {
+            let mv: i32 = spec
+                .trim()
+                .trim_end_matches("mV")
+                .trim_end_matches("mv")
+                .trim()
+                .parse()
+                .map_err(|_| format!("Bad NFC field mV '{spec}'"))?;
+            Ok(EventAction::NfcFieldMv(mv))
+        }
         other => Err(format!("Unknown event kind '{other}'")),
     }
 }
@@ -399,6 +429,13 @@ pub fn apply_event_action(
         }
         EventAction::BleGattWrite { uuid, data } => {
             mach.ble_gatt_write_uuid(*uuid, data);
+        }
+        EventAction::Tkey { ch, pf } => {
+            mach.bus.adc.set_touch_pf(*ch, *pf);
+        }
+        EventAction::NfcFieldMv(mv) => {
+            mach.bus.nfc.external_field_mv = *mv;
+            mach.bus.adc.nfc_energy_mv = *mv;
         }
     }
 }
@@ -561,5 +598,31 @@ fn unquote_json(s: &str) -> String {
             .replace("\\r", "\r")
     } else {
         t.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_apply_tkey_stimulus() {
+        let ev = parse_at_arg("25ms:tkey:3=12.5pF").unwrap();
+        assert_eq!(ev.at_us, 25_000);
+        let mut mach = Ch585Machine::new();
+        let mut board = None;
+        apply_event_action(&mut mach, &mut board, &ev.action);
+        assert!((mach.bus.adc.touch_delta_pf[3] - 12.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parse_and_apply_nfc_field_stimulus() {
+        let ev = parse_at_arg("10ms:nfc:1800mV").unwrap();
+        assert_eq!(ev.at_us, 10_000);
+        let mut mach = Ch585Machine::new();
+        let mut board = None;
+        apply_event_action(&mut mach, &mut board, &ev.action);
+        assert_eq!(mach.bus.nfc.external_field_mv, 1800);
+        assert_eq!(mach.bus.adc.nfc_energy_mv, 1800);
     }
 }

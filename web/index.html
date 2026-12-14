@@ -233,6 +233,48 @@
         <div id="ble-meta" class="panel-hint mono">Hooks=0 AdvData=0B ScanRsp=0B</div>
         <pre id="ble-event-log" class="terminal-box"></pre>
       </section>
+
+      <section class="panel" aria-labelledby="ext-periph-heading">
+        <div class="panel-header">
+          <h2 id="ext-periph-heading">Extended Peripherals (I2C / USB1 / U2H / LED / LCD / TouchKey / NFC)</h2>
+        </div>
+        <pre id="ext-periph-status" class="terminal-box" aria-live="polite"></pre>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="tkey-ch">TouchKey Ch</label>
+            <select id="tkey-ch" name="tkey_ch">
+              <option value="0">CH0 (PA4)</option>
+              <option value="1">CH1 (PA5)</option>
+              <option value="2">CH2 (PA12)</option>
+              <option value="3">CH3 (PA13)</option>
+              <option value="4">CH4 (PA14)</option>
+              <option value="5">CH5 (PA15)</option>
+              <option value="6">CH6 (PA3)</option>
+              <option value="7">CH7 (PA2)</option>
+              <option value="8">CH8 (PA1)</option>
+              <option value="9">CH9 (PA0)</option>
+              <option value="10">CH10 (PA6)</option>
+              <option value="11">CH11 (PA7)</option>
+              <option value="12">CH12 (PA8)</option>
+              <option value="13">CH13 (PA9)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="tkey-pf">Delta pF</label>
+            <input id="tkey-pf" name="tkey_pf" type="text" inputmode="decimal" value="10.0" spellcheck="false">
+          </div>
+          <button id="btn-tkey-apply" type="button" disabled>Apply TouchKey</button>
+          <button id="btn-tkey-release" type="button" disabled>Release</button>
+        </div>
+        <div class="form-row">
+          <div class="form-field">
+            <label for="nfc-mv">NFC Field (mV)</label>
+            <input id="nfc-mv" name="nfc_mv" type="text" inputmode="numeric" value="1800" spellcheck="false">
+          </div>
+          <button id="btn-nfc-apply" type="button" disabled>Apply NFC Field</button>
+          <button id="btn-nfc-off" type="button" disabled>Field Off</button>
+        </div>
+      </section>
     </div>
   </main>
 

@@ -80,6 +80,15 @@ const dom = {
   bleAdvBadge: document.getElementById("ble-adv-badge"),
   bleMeta: document.getElementById("ble-meta"),
   bleEventLog: document.getElementById("ble-event-log"),
+
+  extPeriphStatus: document.getElementById("ext-periph-status"),
+  tkeyCh: document.getElementById("tkey-ch"),
+  tkeyPf: document.getElementById("tkey-pf"),
+  btnTkeyApply: document.getElementById("btn-tkey-apply"),
+  btnTkeyRelease: document.getElementById("btn-tkey-release"),
+  nfcMv: document.getElementById("nfc-mv"),
+  btnNfcApply: document.getElementById("btn-nfc-apply"),
+  btnNfcOff: document.getElementById("btn-nfc-off"),
 };
 
 const qfn48 = new Qfn48Widget(dom.qfn48Host, {
@@ -125,6 +134,10 @@ function setControlsEnabled(enabled) {
     dom.btnUsbEnum,
     dom.btnUsbClear,
     dom.btnUsbSend,
+    dom.btnTkeyApply,
+    dom.btnTkeyRelease,
+    dom.btnNfcApply,
+    dom.btnNfcOff,
   ]) {
     btn.disabled = !enabled;
   }
@@ -305,6 +318,20 @@ function refreshSnapshot() {
     bleLines.push("--- BLE HID Reports ---", ...b.hidReports);
   }
   dom.bleEventLog.textContent = bleLines.join("\n");
+
+  // Extended Peripherals (I2C, USB1 FS, USB2 Host, LED, LCD, TouchKey, NFC-A)
+  if (dom.extPeriphStatus && snap.i2c && snap.usbfs && snap.usbhsHost && snap.led && snap.lcd && snap.tkey && snap.nfc) {
+    const lcdHex = snap.lcd.ram.map((w) => `0x${w.toString(16).toUpperCase().padStart(8, "0")}`).join(" ");
+    dom.extPeriphStatus.textContent = [
+      `I2C      : ${snap.i2c.enabled ? "ON" : "OFF"} | Busy=${snap.i2c.busy} | OwnAddr=0x${snap.i2c.addr.toString(16).toUpperCase()}`,
+      `USB1 FS  : ${snap.usbfs.enabled ? "ON" : "OFF"} | Enum=${snap.usbfs.enumerated} | Susp=${snap.usbfs.suspended} | Pkts=${snap.usbfs.packets}`,
+      `USB2 Host: ${snap.usbhsHost.enabled ? "ON" : "OFF"} | Dev=${snap.usbhsHost.connected ? "Attached" : "None"} | PortSt=0x${snap.usbhsHost.portSt.toString(16).toUpperCase()} | Frame=${snap.usbhsHost.frame}`,
+      `LED      : ${snap.led.enabled ? "ON" : "OFF"} | Busy=${snap.led.busy} | TxWords=${snap.led.words}`,
+      `LCD      : ${snap.lcd.enabled ? "ON" : "OFF"} | Duty=1/${snap.lcd.duty} | RAM=${lcdHex}`,
+      `TouchKey : ${snap.tkey.enabled ? "ON" : "OFF"} | LastRaw=${snap.tkey.lastRaw}`,
+      `NFC-A    : Carrier=${snap.nfc.fieldOn ? "ON" : "OFF"} | Energy=${snap.nfc.energyMv}mV | IRQ=${snap.nfc.irq} | RxFrames=${snap.nfc.rxCount}`,
+    ].join("\n");
+  }
 
   // Logic Analyzer
   logic.updateSamples(snap.logic, snap.logicTotal, snap.timeUs);
@@ -510,6 +537,32 @@ function wireEvents() {
     }
     const ep = Number(dom.usbEp.value) || 4;
     withWasmBytes(buf, (ptr, len) => state.wasm.ch585_usb_send_out(ep, ptr, len));
+    refreshSnapshot();
+  });
+
+  // TouchKey & NFC-A actions
+  dom.btnTkeyApply.addEventListener("click", () => {
+    if (!state.wasm?.ch585_set_touch_pf) return;
+    const ch = Number(dom.tkeyCh.value) || 0;
+    const pf = Math.max(0, Number.parseFloat(dom.tkeyPf.value) || 0);
+    state.wasm.ch585_set_touch_pf(ch, pf);
+    refreshSnapshot();
+  });
+  dom.btnTkeyRelease.addEventListener("click", () => {
+    if (!state.wasm?.ch585_set_touch_pf) return;
+    const ch = Number(dom.tkeyCh.value) || 0;
+    state.wasm.ch585_set_touch_pf(ch, 0);
+    refreshSnapshot();
+  });
+  dom.btnNfcApply.addEventListener("click", () => {
+    if (!state.wasm?.ch585_nfc_set_field_mv) return;
+    const mv = Math.max(0, Number.parseInt(dom.nfcMv.value, 10) || 0);
+    state.wasm.ch585_nfc_set_field_mv(mv);
+    refreshSnapshot();
+  });
+  dom.btnNfcOff.addEventListener("click", () => {
+    if (!state.wasm?.ch585_nfc_set_field_mv) return;
+    state.wasm.ch585_nfc_set_field_mv(0);
     refreshSnapshot();
   });
 }
