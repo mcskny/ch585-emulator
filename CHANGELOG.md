@@ -2,9 +2,10 @@
 
 All notable changes to `ch585-emulator` are documented in this file.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-14
 
 ### Added
+- **Web Workbench Upgrade (`ch585-wasm/src/lib.rs`, `web/`)**: Added `ch585_mmio_read32`/`ch585_mmio_write32` and `ch585_set_profiler_enabled` exports (ABI v2 compatible), interactive MMIO Register Inspector, live Function & ISR Profiler panel, and visual 4×28 LCD segment + 32-bit LED matrix display.
 - **Hardware I2C & `MultiChipCluster` I2C Bus (`peripherals/i2c.rs`, `cluster.rs`)**: Added I2C peripheral (`0x4000_4800`, IRQ 30) supporting Master/Slave, 7/10-bit addressing, dual-address + general call, PEC CRC-8, `I2cSlave`/`I2cMemorySlave` traits, and multi-chip `I2cBus` with clock stretching.
 - **USB Full-Speed (`USB1`) & SOF-Paced Isochronous Endpoints (`peripherals/usbfs.rs`, `peripherals/usbhs.rs`)**: Added `USB1` (`0x4000_8000`, IRQ 22) with EP0–EP7, virtual FS host FSM, hot-plug/suspend/resume, and SOF-paced ISO IN/OUT support on both `USB2` (125 µs microframe) and `USB1` (1 ms frame).
 - **Hardware LED Dot-Matrix & LCD Segment Drivers (`peripherals/led.rs`, `peripherals/lcd.rs`)**: Added LED controller (`0x4000_F000`, IRQ 39, FIFO + single/loop DMA, 1/2/4/8 channels) and LCD segment controller (`0x4000_6000`, 1/2–1/4 duty, SEG0..27 × COM0..3).
