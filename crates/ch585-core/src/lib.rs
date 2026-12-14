@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod debug;
 pub mod elf;
 pub mod ext;
+pub mod fuzz;
 pub mod json;
 pub mod logic;
 pub mod peripherals;
@@ -34,12 +35,13 @@ pub mod prelude {
         GpioPinRef, GpioWire, I2cBus, MultiChipCluster, NfcLink, SpiWire, UartWire, UsbLink,
     };
     pub use crate::cpu::{CallbackResult, Cpu, PendingCallback, CALLBACK_RET_SENTINEL};
-    pub use crate::debug::{DebugModule, DebugSession, StopReason};
+    pub use crate::debug::{ClusterDebugSession, DebugModule, DebugSession, StopReason};
     pub use crate::elf::{ElfError, ElfImage, ElfSymbol};
     pub use crate::ext::{
         compute_pin_voltage_mv, ExternalDevice, InputReadKind, InputReadMask, PinAnalogModel,
         PinChangeEvent, PinContext, PinWatchMask,
     };
+    pub use crate::fuzz::{FaultFuzzer, FuzzConfig, FuzzReport, FuzzRunOutcome};
     pub use crate::json::{parse_json, JsonValue};
     pub use crate::peripherals::adc::AdcWaveform;
     pub use crate::peripherals::gpio::{ExtPinDrive, ExtPull, PinElectricState};

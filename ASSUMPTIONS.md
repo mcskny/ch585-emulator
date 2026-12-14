@@ -129,3 +129,7 @@ Because no separate public CH585 Reference Manual is distributed alongside the d
    - `MultiChipCluster::connect_usb(host_chip, device_chip)` links one chip's `U2H_*` Host port directly to another chip's `USB2` Device controller (`SETUP`/`IN`/`OUT` DMA transfers, port connect/reset propagation, and PFIC IRQ sync).
    - `Spi::is_slave()` (`RB_SPI_MODE_SLAVE = 0x01`) suppresses self-clocking in `Spi::step()` and exposes `slave_transfer_byte()` for full-duplex Master↔Slave transfers over `MultiChipCluster::connect_spi()`.
    - `Uart` supports `RB_MCR_RTS` (`0x02`), `RB_MCR_AU_FLOW_EN` (`0x20`), `set_cts(bool)` (`RB_MSR_CTS` / `RB_MSR_CTS_CHG`), auto-clearing `MSR` change bits on read (RZ), and hardware CTS TX gating.
+
+30. **Deterministic Fault-Injection Fuzzer, CLI `--cluster`, & Multi-Chip GDB (`fuzz.rs`, `debug.rs`, `cluster_cli.rs`, `tests/fuzz_tests.rs`)**:
+   - `FaultFuzzer` uses a deterministic `xorshift64*` PRNG to inject reproducible VDD brown-out dips, Flash mid-op power cuts, GPIO glitches, ADC/TouchKey noise, and USB hot-plug events across seeded runs.
+   - `ClusterDebugSession` maps each chip `0..N` in a `MultiChipCluster` to GDB thread ID `1..=N` (`qfThreadInfo`, `Hg`, `Hc`, `T`, synchronized bus sync on step/continue), and `DebugSession` supports `monitor pin|adc|tkey|nfc|periph` live commands.

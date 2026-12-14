@@ -85,7 +85,7 @@ ITEMS = [
     ("SWD/DM & GDB RSP debug server", "verified"),
     ("LED, LCD & WASM peri. telemetry", "verified"),
     ("QFN48 & logic analyzer web UI", "verified"),
-    ("91 workspace tests (0 failed)", "verified"),
+    ("96 workspace tests (0 failed)", "verified"),
     ("Zero-warning rustdoc & CI workflow", "verified"),
     # --- Bridged / Pre-silicon (16) ---
     ("WCH CH585M silicon parity", "partial"),

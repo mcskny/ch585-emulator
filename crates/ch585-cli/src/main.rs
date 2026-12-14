@@ -1,3 +1,4 @@
+mod cluster_cli;
 mod scenario;
 
 use std::env;
@@ -9,6 +10,7 @@ use ch585_boards::{MacropadV2Board, MacropadV2Handle};
 use ch585_core::calibration::{current_table_from_json_str, AdcCalibrationModel, TimingModel};
 use ch585_core::cluster::{GpioPinRef, MultiChipCluster};
 use ch585_core::debug::serve_gdb_tcp;
+use ch585_core::fuzz::{FaultFuzzer, FuzzConfig};
 use ch585_core::json::JsonValue;
 use ch585_core::peripherals::sys::PowerMode;
 use ch585_core::report::{decode_nkro_usages, MachineReport, PerfStats};
@@ -41,6 +43,9 @@ fn print_usage() {
          \x20 --lse-fail               Simulate 32.768 kHz external crystal failure\n\
          \x20 --exact                  Disable peripheral batching (1-cycle exact peripheral stepping)\n\
          \x20 --gdb <host:port>        Start GDB RSP debug server (e.g. 127.0.0.1:3333)\n\
+         \x20 --cluster <file.json>    Run a MultiChipCluster topology JSON (parallel by default)\n\
+         \x20 --fuzz <seed>            Run deterministic fault-injection fuzzing with base seed\n\
+         \x20 --fuzz-runs <N>          Number of seeded fuzzing runs (default 16)\n\
          \x20 --board macropad_v2      Enable ratiometric rail, 74HC165, encoder, WS2812, BQ25300\n\
          \x20 --bat <mv>               Set initial Li-ion battery voltage in mV (default 3700 on board)\n\
          \x20 --calibration <file.json> Load combined timing/ADC/current calibration JSON\n\
@@ -108,6 +113,47 @@ fn main() {
         process::exit(if args.is_empty() { 1 } else { 0 });
     }
 
+    if args[0] == "--cluster" {
+        let Some(topo_path) = args.get(1) else {
+            eprintln!("--cluster requires a <topology.json> path");
+            process::exit(1);
+        };
+        let mut ms_override: Option<u64> = None;
+        let mut json_mode = false;
+        let mut force_parallel = false;
+        let mut idx = 2;
+        while idx < args.len() {
+            match args[idx].as_str() {
+                "--ms" => {
+                    idx += 1;
+                    ms_override = args.get(idx).and_then(|s| s.parse::<u64>().ok());
+                }
+                "--json" => json_mode = true,
+                "--parallel" => force_parallel = true,
+                _ => {}
+            }
+            idx += 1;
+        }
+        let src = fs::read_to_string(topo_path).unwrap_or_else(|e| {
+            eprintln!("Failed to read cluster topology {topo_path}: {e}");
+            process::exit(1);
+        });
+        match cluster_cli::load_and_run_cluster_json(&src, ms_override, force_parallel) {
+            Ok(summary) => {
+                if json_mode {
+                    println!("{}", summary.to_json().to_json_string(true));
+                } else {
+                    summary.print_text();
+                }
+                return;
+            }
+            Err(e) => {
+                eprintln!("Cluster run failed: {e}");
+                process::exit(1);
+            }
+        }
+    }
+
     let elf_path = &args[0];
     let elf_bytes = fs::read(elf_path).unwrap_or_else(|e| {
         eprintln!("Failed to read {elf_path}: {e}");
@@ -133,6 +179,8 @@ fn main() {
     let mut profile_en = false;
     let mut stack_limit_override: Option<u32> = None;
     let mut gdb_addr: Option<String> = None;
+    let mut fuzz_seed: Option<u64> = None;
+    let mut fuzz_runs: usize = 16;
     let mut vcd_out_path: Option<String> = None;
     let mut vcd_pins: Vec<(char, u8)> = Vec::new();
     let mut board_handle: Option<MacropadV2Handle> = None;
@@ -340,6 +388,27 @@ fn main() {
                 let addr = args.get(i).unwrap_or_else(|| process::exit(1)).clone();
                 gdb_addr = Some(addr);
             }
+            "--fuzz" => {
+                i += 1;
+                let spec = args.get(i).unwrap_or_else(|| process::exit(1));
+                let seed = parse_u32_hex_or_dec(spec).map(|v| v as u64).or_else(|_| {
+                    spec.trim_start_matches("0x")
+                        .parse::<u64>()
+                        .map_err(|_| format!("Invalid fuzz seed '{spec}'"))
+                });
+                fuzz_seed = Some(seed.unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }));
+            }
+            "--fuzz-runs" => {
+                i += 1;
+                fuzz_runs = args
+                    .get(i)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(16)
+                    .max(1);
+            }
             "--json" => json_out = true,
             "--profile" => profile_en = true,
             "--stack-limit" => {
@@ -534,6 +603,29 @@ fn main() {
     }
 
     timed_events.sort_by_key(|e| e.at_us);
+
+    if let Some(seed) = fuzz_seed {
+        let mut cfg = FuzzConfig::default();
+        cfg.base_seed = seed;
+        cfg.runs = fuzz_runs;
+        if let Some(ms) = run_ms {
+            cfg.duration_us = ms.saturating_mul(1_000).max(1_000);
+        }
+        match FaultFuzzer::run_elf(&elf_bytes, &cfg) {
+            Ok(report) => {
+                if json_out {
+                    println!("{}", report.to_json().to_json_string(true));
+                } else {
+                    println!("{}", report.summary());
+                }
+                return;
+            }
+            Err(e) => {
+                eprintln!("Fuzzer error: {e}");
+                process::exit(1);
+            }
+        }
+    }
 
     if let Some(addr) = gdb_addr {
         eprintln!("Listening for GDB RSP on {addr}...");

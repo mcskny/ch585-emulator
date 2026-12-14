@@ -187,3 +187,96 @@ fn test_gdb_rsp_data_watchpoints_write_read_access() {
     );
     assert!(!mach.bus.watch_active);
 }
+
+fn encode_hex(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+#[test]
+fn test_gdb_monitor_pin_adc_tkey_nfc_and_periph_commands() {
+    let mut mach = Ch585Machine::new();
+    let mut sess = DebugSession::new();
+
+    for cmd in [
+        "pin PB9 high",
+        "adc 2 2450",
+        "tkey 4 11.5",
+        "nfc 1900",
+        "periph",
+    ] {
+        let pkt = format!("qRcmd,{}", encode_hex(cmd));
+        let GdbAction::Reply(hex_reply) = sess.handle_packet(&mut mach, &pkt) else {
+            panic!("Expected Reply for monitor {cmd}");
+        };
+        assert!(!hex_reply.is_empty());
+    }
+
+    assert_ne!(mach.bus.gpio.effective_pb_pin() & (1 << 9), 0);
+    assert!((mach.bus.adc.touch_delta_pf[4] - 11.5).abs() < 1e-4);
+    assert_eq!(mach.bus.nfc.external_field_mv, 1900);
+    assert_eq!(mach.bus.adc.nfc_energy_mv, 1900);
+}
+
+#[test]
+fn test_cluster_debug_session_multichip_thread_switching() {
+    use ch585_core::cluster::MultiChipCluster;
+    use ch585_core::debug::ClusterDebugSession;
+
+    let mut cluster = MultiChipCluster::new();
+    for i in 0..2 {
+        let mut m = Ch585Machine::new();
+        // `addi x1, x0, (10 + i)`
+        let insn = 0x0000_0093u32 | (((10 + i as u32) & 0xFFF) << 20);
+        m.bus.flash[0..4].copy_from_slice(&insn.to_le_bytes());
+        cluster.add_chip(format!("c{i}"), m);
+    }
+
+    let mut csess = ClusterDebugSession::new(2);
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "qfThreadInfo"),
+        GdbAction::Reply("m1,2".to_string())
+    );
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "qsThreadInfo"),
+        GdbAction::Reply("l".to_string())
+    );
+
+    // Step thread 1 (chip 0)
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "Hc1"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "s"),
+        GdbAction::Reply("T05".to_string())
+    );
+    assert_eq!(cluster.chip(0).cpu.regs[1], 10);
+    assert_eq!(cluster.chip(1).cpu.regs[1], 0);
+
+    // Switch to thread 2 (chip 1) and step
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "Hg2"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "Hc2"),
+        GdbAction::Reply("OK".to_string())
+    );
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "qC"),
+        GdbAction::Reply("QC2".to_string())
+    );
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "s"),
+        GdbAction::Reply("T05".to_string())
+    );
+    assert_eq!(cluster.chip(1).cpu.regs[1], 11);
+    assert_eq!(
+        csess.handle_packet(&mut cluster, "p1"),
+        GdbAction::Reply("0b000000".to_string())
+    );
+}

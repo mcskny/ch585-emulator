@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
 use crate::bus::Bus;
+use crate::cluster::MultiChipCluster;
+use crate::peripherals::adc::AdcWaveform;
+use crate::peripherals::gpio::ExtPinDrive;
 use crate::soc::{Ch585Machine, SysBus};
 
 // RISC-V Debug Module (0.13) / WCH-Link DMI register addresses
@@ -470,18 +473,7 @@ impl DebugSession {
         }
         if let Some(cmd_hex) = payload.strip_prefix("qRcmd,") {
             let cmd = decode_hex_ascii(cmd_hex);
-            let msg = match cmd.trim() {
-                "reset" => {
-                    mach.hard_reset();
-                    self.dm.halted = true;
-                    "reset ok\n".to_string()
-                }
-                "info" => format!(
-                    "pc=0x{:08x} cycles={} time_ns={} mode={:?}\n",
-                    mach.cpu.pc, mach.bus.total_cycles, mach.bus.total_time_ns, mach.bus.power_mode
-                ),
-                other => format!("unknown monitor command: {other}\n"),
-            };
+            let msg = self.handle_monitor_cmd(mach, cmd.trim());
             return GdbAction::Reply(encode_hex_ascii(msg.as_bytes()));
         }
         if payload == "D" {
@@ -491,6 +483,91 @@ impl DebugSession {
             return GdbAction::Kill;
         }
         GdbAction::Reply(String::new())
+    }
+
+    fn handle_monitor_cmd(&mut self, mach: &mut Ch585Machine, cmd: &str) -> String {
+        let parts: Vec<&str> = cmd.split_whitespace().collect();
+        match parts.as_slice() {
+            ["reset"] => {
+                mach.hard_reset();
+                self.dm.halted = true;
+                "reset ok\n".to_string()
+            }
+            ["info"] => format!(
+                "pc=0x{:08x} cycles={} time_ns={} mode={:?}\n",
+                mach.cpu.pc, mach.bus.total_cycles, mach.bus.total_time_ns, mach.bus.power_mode
+            ),
+            ["periph"] => format!(
+                "GPIO PA=0x{:04x} PB=0x{:06x}\nI2C en={} busy={}\nUSBHS enum={} host_en={} USBFS enum={}\nLED en={} words={} LCD en={} duty=1/{}\nTKEY en={} raw={} NFC field={} energy={}mV rx={}\n",
+                mach.bus.gpio.effective_pa_pin(),
+                mach.bus.gpio.effective_pb_pin(),
+                (mach.bus.i2c.ctrl1 & 1) != 0,
+                (mach.bus.i2c.star2 & 2) != 0,
+                mach.bus.usbhs.enumerated,
+                mach.bus.usbhs.host_enabled(),
+                mach.bus.usbfs.enumerated,
+                (mach.bus.led.ctrl_mod & 0x08) != 0,
+                mach.bus.led.tx_words.len(),
+                mach.bus.lcd.is_enabled(),
+                mach.bus.lcd.duty_coms(),
+                (mach.bus.adc.tkey_cfg & 1) != 0,
+                mach.bus.adc.data,
+                mach.bus.nfc.field_on,
+                mach.bus.nfc.external_field_mv,
+                mach.bus.nfc.rx_log.len(),
+            ),
+            ["pin", pin_s, lvl_s] => {
+                let up = pin_s.to_ascii_uppercase();
+                let (port, idx) = if let Some(rest) = up.strip_prefix("PA") {
+                    ('A', rest.parse::<u8>().unwrap_or(255))
+                } else if let Some(rest) = up.strip_prefix("PB") {
+                    ('B', rest.parse::<u8>().unwrap_or(255))
+                } else {
+                    return format!("bad pin '{pin_s}'\n");
+                };
+                if (port == 'A' && idx >= 16) || (port == 'B' && idx >= 24) {
+                    return format!("pin out of range '{pin_s}'\n");
+                }
+                let drv = match lvl_s.to_ascii_lowercase().as_str() {
+                    "high" | "1" => ExtPinDrive::High,
+                    "low" | "0" => ExtPinDrive::Low,
+                    "float" | "z" => ExtPinDrive::Floating,
+                    _ => return format!("bad drive '{lvl_s}'\n"),
+                };
+                mach.set_pin_drive(port, idx, drv);
+                mach.poll_ext();
+                format!("pin P{port}{idx} = {drv:?}\n")
+            }
+            ["adc", ch_s, mv_s] => {
+                let (Ok(ch), Ok(mv)) = (ch_s.parse::<usize>(), mv_s.parse::<i32>()) else {
+                    return "usage: monitor adc <0..13> <mv>\n".to_string();
+                };
+                if ch >= 14 {
+                    return "adc channel out of range\n".to_string();
+                }
+                mach.bus.adc.channels[ch] = AdcWaveform::Dc(mv);
+                format!("adc[{ch}] = {mv}mV\n")
+            }
+            ["tkey", ch_s, pf_s] => {
+                let (Ok(ch), Ok(pf)) = (ch_s.parse::<usize>(), pf_s.parse::<f32>()) else {
+                    return "usage: monitor tkey <0..13> <pf>\n".to_string();
+                };
+                if ch >= 14 {
+                    return "tkey channel out of range\n".to_string();
+                }
+                mach.bus.adc.set_touch_pf(ch, pf);
+                format!("tkey[{ch}] = {pf:.1}pF\n")
+            }
+            ["nfc", mv_s] => {
+                let Ok(mv) = mv_s.parse::<i32>() else {
+                    return "usage: monitor nfc <mv>\n".to_string();
+                };
+                mach.bus.nfc.external_field_mv = mv;
+                mach.bus.adc.nfc_energy_mv = mv;
+                format!("nfc_energy = {mv}mV\n")
+            }
+            _ => format!("unknown monitor command: {cmd}\n"),
+        }
     }
 
     fn handle_watch_bp(&mut self, insert: bool, rest: &str) -> String {
@@ -731,4 +808,111 @@ pub fn serve_gdb_listener(
         }
     }
     Ok(())
+}
+
+/// Multi-chip GDB Remote Serial Protocol session mapping each chip `0..N` in a
+/// [`MultiChipCluster`] to GDB thread ID `1..=N`.
+#[derive(Debug, Clone)]
+pub struct ClusterDebugSession {
+    pub sessions: Vec<DebugSession>,
+    pub selected_g_thread: usize,
+    pub selected_c_thread: usize,
+}
+
+impl ClusterDebugSession {
+    pub fn new(chip_count: usize) -> Self {
+        let count = chip_count.max(1);
+        Self {
+            sessions: (0..count).map(|_| DebugSession::new()).collect(),
+            selected_g_thread: 0,
+            selected_c_thread: 0,
+        }
+    }
+
+    fn ensure_len(&mut self, count: usize) {
+        while self.sessions.len() < count {
+            self.sessions.push(DebugSession::new());
+        }
+    }
+
+    fn parse_tid(s: &str, count: usize) -> Option<usize> {
+        if s == "-1" || s == "0" {
+            return Some(0);
+        }
+        let tid = usize::from_str_radix(s, 16).ok()?;
+        if tid >= 1 && tid <= count {
+            Some(tid - 1)
+        } else {
+            None
+        }
+    }
+
+    pub fn handle_packet(
+        &mut self,
+        cluster: &mut MultiChipCluster,
+        payload: &str,
+    ) -> GdbAction {
+        let count = cluster.chips.len();
+        if count == 0 {
+            return GdbAction::Reply("E01".to_string());
+        }
+        self.ensure_len(count);
+        self.selected_g_thread = self.selected_g_thread.min(count - 1);
+        self.selected_c_thread = self.selected_c_thread.min(count - 1);
+
+        if payload == "qfThreadInfo" {
+            let ids: Vec<String> = (1..=count).map(|id| format!("{id:x}")).collect();
+            return GdbAction::Reply(format!("m{}", ids.join(",")));
+        }
+        if payload == "qsThreadInfo" {
+            return GdbAction::Reply("l".to_string());
+        }
+        if payload == "qC" {
+            return GdbAction::Reply(format!("QC{:x}", self.selected_g_thread + 1));
+        }
+        if let Some(tid_s) = payload.strip_prefix('T') {
+            return match Self::parse_tid(tid_s, count) {
+                Some(_) => GdbAction::Reply("OK".to_string()),
+                None => GdbAction::Reply("E01".to_string()),
+            };
+        }
+        if let Some(tid_s) = payload.strip_prefix("Hg") {
+            return match Self::parse_tid(tid_s, count) {
+                Some(idx) => {
+                    self.selected_g_thread = idx;
+                    GdbAction::Reply("OK".to_string())
+                }
+                None => GdbAction::Reply("E01".to_string()),
+            };
+        }
+        if let Some(tid_s) = payload.strip_prefix("Hc") {
+            return match Self::parse_tid(tid_s, count) {
+                Some(idx) => {
+                    self.selected_c_thread = idx;
+                    GdbAction::Reply("OK".to_string())
+                }
+                None => GdbAction::Reply("E01".to_string()),
+            };
+        }
+
+        let is_exec = payload == "s"
+            || payload == "c"
+            || payload.starts_with("vCont;s")
+            || payload.starts_with("vCont;c");
+        let target = if is_exec {
+            self.selected_c_thread
+        } else {
+            self.selected_g_thread
+        };
+        let action = self.sessions[target].handle_packet(&mut cluster.chips[target], payload);
+        if is_exec {
+            cluster.sync_gpio_wires();
+            cluster.sync_uart_wires();
+            cluster.sync_spi_wires();
+            cluster.sync_i2c_buses();
+            cluster.sync_nfc_links();
+            cluster.sync_usb_links();
+        }
+        action
+    }
 }

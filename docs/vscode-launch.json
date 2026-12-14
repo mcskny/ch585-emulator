@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "CH585M Emulator (GDB RSP)",
+      "type": "cortex-debug",
+      "request": "attach",
+      "servertype": "external",
+      "gdbTarget": "127.0.0.1:3333",
+      "cwd": "${workspaceFolder}",
+      "executable": "${workspaceFolder}/firmware.elf",
+      "gdbPath": "riscv-none-elf-gdb",
+      "runToEntryPoint": "main",
+      "postAttachCommands": [
+        "monitor info"
+      ]
+    }
+  ]
+}

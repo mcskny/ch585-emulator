@@ -98,7 +98,7 @@ Common CLI options:
 - `--at 200ms:adc:0=2800` / `--at 50ms:tkey:3=10pF` / `--at 80ms:nfc:1800mV` / `--scenario scenario.json`: timed external stimuli
 - `--usb-full`, `--usb-decode`, `--ble`, `--uart 2`, `--gpio`: inspect decoded output
 - `--vcd trace.vcd` / `--vcd-pins PB10,PB5,PB6`: export IEEE 1364 VCD waveform
-- `--profile`, `--json`, `--exact`, `--calibration cal.json`, `--lse-fail`, `--vdd 3000mV`
+- `--profile`, `--json`, `--exact`, `--calibration cal.json`, `--lse-fail`, `--vdd 3000mV`, `--gdb 127.0.0.1:3333` (see [`docs/vscode-launch.json`](docs/vscode-launch.json)), `--cluster topology.json`, `--fuzz 0x5850 --fuzz-runs 16`
 
 ### 2. Embedding `ch585-core` in Rust
 
